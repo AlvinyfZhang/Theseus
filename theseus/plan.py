@@ -1,4 +1,5 @@
 """Sign in with ChatGPT for a local public client, isolated from CLI accounts."""
+
 import asyncio
 import base64
 import fcntl
@@ -11,204 +12,268 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode
+
 import httpx
 import jwt
+
 from .tasks import read, save
 
-AUTH='https://auth.openai.com'
-RESOURCE='https://api.openai.com/v1'
-DYNAMIC='dynamic_agent_client'
-SCOPE='chatgpt.tokens.use.direct'
-ROOT=Path.home()/'.config'/'theseus'
-_pending={}
-_mutex=threading.Lock()
+AUTH = "https://auth.openai.com"
+RESOURCE = "https://api.openai.com/v1"
+DYNAMIC = "dynamic_agent_client"
+SCOPE = "chatgpt.tokens.use.direct"
+ROOT = Path.home() / ".config" / "theseus"
+_pending = {}
+_mutex = threading.Lock()
 
 
 @contextmanager
 def locked():
-    ROOT.mkdir(mode=0o700,parents=True,exist_ok=True)
-    with open(ROOT/'account.lock','a') as f:
-        fcntl.flock(f,fcntl.LOCK_EX)
+    ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(ROOT / "account.lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
         yield
 
 
 def records():
-    return read(ROOT/'accounts.json',{})
+    return read(ROOT / "accounts.json", {})
 
 
 def enabled(p):
-    return bool(p.get('access_token') and SCOPE in p.get('scopes',[]))
+    return bool(p.get("access_token") and SCOPE in p.get("scopes", []))
 
 
 def accounts():
-    return [dict(id=k, label=p.get('email') or 'ChatGPT', enabled=enabled(p),
-        connected=bool(p.get('access_token'))) for k,p in records().items()]
+    return [
+        dict(
+            id=k,
+            label=p.get("email") or "ChatGPT",
+            enabled=enabled(p),
+            connected=bool(p.get("access_token")),
+        )
+        for k, p in records().items()
+    ]
 
 
-def begin(redirect,account=''):
+def begin(redirect, account=""):
     with locked():
-        host=read(ROOT/'host.json')
+        host = read(ROOT / "host.json")
         if not host:
-            host={'id':uuid.uuid4().urn}
-            save(ROOT/'host.json',host)
-        saved=records().get(account)
+            host = {"id": uuid.uuid4().urn}
+            save(ROOT / "host.json", host)
+        saved = records().get(account)
         if account and not saved:
-            raise ValueError('找不到该连接')
-    state=secrets.token_urlsafe(32)
-    nonce=secrets.token_urlsafe(32)
-    verifier=secrets.token_urlsafe(64)
-    client=saved['client_id'] if saved else DYNAMIC
-    params=dict(response_type='code',redirect_uri=redirect,nonce=nonce,state=state,
-        scope='openid profile email offline_access resource.invoke '+SCOPE,resource=RESOURCE,
-        client_id=client,ext_agent_host_id=host['id'],code_challenge_method='S256',
-        code_challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('='))
+            raise ValueError("找不到该连接")
+    state = secrets.token_urlsafe(32)
+    nonce = secrets.token_urlsafe(32)
+    verifier = secrets.token_urlsafe(64)
+    client = saved["client_id"] if saved else DYNAMIC
+    params = dict(
+        response_type="code",
+        redirect_uri=redirect,
+        nonce=nonce,
+        state=state,
+        scope="openid profile email offline_access resource.invoke " + SCOPE,
+        resource=RESOURCE,
+        client_id=client,
+        ext_agent_host_id=host["id"],
+        code_challenge_method="S256",
+        code_challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+        .decode()
+        .rstrip("="),
+    )
     if not saved:
-        params['agent_name_hint']='Theseus'
+        params["agent_name_hint"] = "Theseus"
     with _mutex:
-        now=time.monotonic()
+        now = time.monotonic()
         for key in list(_pending):
-            if _pending[key][0]<now:
+            if _pending[key][0] < now:
                 del _pending[key]
-        _pending[state]=(now+600,client,nonce,verifier,redirect)
-    return AUTH+'/api/accounts/authorize?'+urlencode(params)
+        _pending[state] = (now + 600, client, nonce, verifier, redirect)
+    return AUTH + "/api/accounts/authorize?" + urlencode(params)
 
 
 def exchange(**params):
-    r=httpx.post(AUTH+'/api/accounts/oauth/token',data=dict(resource=RESOURCE,**params),timeout=20)
+    r = httpx.post(
+        AUTH + "/api/accounts/oauth/token", data=dict(resource=RESOURCE, **params), timeout=20
+    )
     if not r.is_success:
-        raise ValueError('授权失效或无法刷新，请在模型连接中重新登录')
+        raise ValueError("授权失效或无法刷新，请在模型连接中重新登录")
     return r.json()
 
 
-def verify(identity,client,nonce):
-    jwks=jwt.PyJWKClient(AUTH+'/.well-known/jwks.json',timeout=12)
-    key=jwks.get_signing_key_from_jwt(identity).key
-    claims=jwt.decode(identity,key,algorithms=['RS256'],audience=client,issuer=AUTH,
-                      options={'require':['exp','sub','aud','iss','nonce']})
-    if not secrets.compare_digest(claims['nonce'],nonce):
-        raise ValueError('登录校验失败')
+def verify(identity, client, nonce):
+    jwks = jwt.PyJWKClient(AUTH + "/.well-known/jwks.json", timeout=12)
+    key = jwks.get_signing_key_from_jwt(identity).key
+    claims = jwt.decode(
+        identity,
+        key,
+        algorithms=["RS256"],
+        audience=client,
+        issuer=AUTH,
+        options={"require": ["exp", "sub", "aud", "iss", "nonce"]},
+    )
+    if not secrets.compare_digest(claims["nonce"], nonce):
+        raise ValueError("登录校验失败")
     return claims
 
 
-def update(p,grant):
-    scopes=grant['scope'].split() if 'scope' in grant else p.get('scopes',[])
-    if not grant.get('access_token') or grant.get('token_type','').lower()!='bearer':
-        raise ValueError('未收到有效授权')
-    p.update(access_token=grant['access_token'],refresh_token=grant.get('refresh_token',p.get('refresh_token')),
-             scopes=scopes,expires=time.time()+int(grant['expires_in']))
+def update(p, grant):
+    scopes = grant["scope"].split() if "scope" in grant else p.get("scopes", [])
+    if not grant.get("access_token") or grant.get("token_type", "").lower() != "bearer":
+        raise ValueError("未收到有效授权")
+    p.update(
+        access_token=grant["access_token"],
+        refresh_token=grant.get("refresh_token", p.get("refresh_token")),
+        scopes=scopes,
+        expires=time.time() + int(grant["expires_in"]),
+    )
 
 
 def finish(query):
     with _mutex:
-        pending=_pending.pop(query.get('state'),None)
-    if not pending or time.monotonic()>pending[0] or 'error' in query or not query.get('code'):
-        raise ValueError('授权已过期或取消')
-    _,requested,nonce,verifier,redirect=pending
-    client=query.get('client_id',requested)
-    if not client or client==DYNAMIC or requested not in (DYNAMIC,client):
-        raise ValueError('连接信息不一致')
-    key=hashlib.sha256(client.encode()).hexdigest()[:16]
+        pending = _pending.pop(query.get("state"), None)
+    if not pending or time.monotonic() > pending[0] or "error" in query or not query.get("code"):
+        raise ValueError("授权已过期或取消")
+    _, requested, nonce, verifier, redirect = pending
+    client = query.get("client_id", requested)
+    if not client or client == DYNAMIC or requested not in (DYNAMIC, client):
+        raise ValueError("连接信息不一致")
+    key = hashlib.sha256(client.encode()).hexdigest()[:16]
     with locked():
-        all_profiles=records()
+        all_profiles = records()
         if key not in all_profiles:
-            all_profiles[key]=dict(client_id=client)
-            save(ROOT/'accounts.json',all_profiles)
-        p=all_profiles[key]
-        grant=exchange(client_id=client,grant_type='authorization_code',code=query['code'],
-                       code_verifier=verifier,redirect_uri=redirect)
-        claims=verify(grant['id_token'],client,nonce)
-        if p.get('subject',claims['sub'])!=claims['sub'] or p['client_id']!=client:
-            raise ValueError('账号身份不一致')
-        p.update(subject=claims['sub'],email=claims.get('email'),id_token=grant['id_token'],
-                 scopes=[],refresh_token=None)
-        update(p,grant)
-        first=enabled(p) and not p.get('welcomed')
+            all_profiles[key] = dict(client_id=client)
+            save(ROOT / "accounts.json", all_profiles)
+        p = all_profiles[key]
+        grant = exchange(
+            client_id=client,
+            grant_type="authorization_code",
+            code=query["code"],
+            code_verifier=verifier,
+            redirect_uri=redirect,
+        )
+        claims = verify(grant["id_token"], client, nonce)
+        if p.get("subject", claims["sub"]) != claims["sub"] or p["client_id"] != client:
+            raise ValueError("账号身份不一致")
+        p.update(
+            subject=claims["sub"],
+            email=claims.get("email"),
+            id_token=grant["id_token"],
+            scopes=[],
+            refresh_token=None,
+        )
+        update(p, grant)
+        first = enabled(p) and not p.get("welcomed")
         if first:
-            p['welcomed']=True
-        save(ROOT/'accounts.json',all_profiles)
-        return 'welcome' if first else 'ok' if enabled(p) else 'denied'
+            p["welcomed"] = True
+        save(ROOT / "accounts.json", all_profiles)
+        return "welcome" if first else "ok" if enabled(p) else "denied"
 
 
 def logout(account):
     with locked():
-        profiles=records()
+        profiles = records()
         if account not in profiles:
-            raise ValueError('连接不存在')
-        p=profiles[account]
-        revoked=True
-        if p.get('refresh_token'):
+            raise ValueError("连接不存在")
+        p = profiles[account]
+        revoked = True
+        if p.get("refresh_token"):
             try:
-                r=httpx.post(AUTH+'/api/accounts/oauth/revoke',data=dict(token=p['refresh_token'],
-                    token_type_hint='refresh_token',client_id=p['client_id']),timeout=10)
-                revoked=r.status_code==200
+                r = httpx.post(
+                    AUTH + "/api/accounts/oauth/revoke",
+                    data=dict(
+                        token=p["refresh_token"],
+                        token_type_hint="refresh_token",
+                        client_id=p["client_id"],
+                    ),
+                    timeout=10,
+                )
+                revoked = r.status_code == 200
             except httpx.HTTPError:
-                revoked=False
-        for field in ('access_token','refresh_token','id_token','expires','scopes'):
-            p.pop(field,None)
-        save(ROOT/'accounts.json',profiles)
+                revoked = False
+        for field in ("access_token", "refresh_token", "id_token", "expires", "scopes"):
+            p.pop(field, None)
+        save(ROOT / "accounts.json", profiles)
         return revoked
 
 
 def token(account):
     with locked():
-        profiles=records()
-        p=profiles.get(account,{})
+        profiles = records()
+        p = profiles.get(account, {})
         if not enabled(p):
-            raise ValueError('请先授权 Theseus 使用 ChatGPT 套餐')
-        if p['expires']<time.time()+90:
-            if not p.get('refresh_token'):
-                raise ValueError('请重新登录 ChatGPT')
-            grant=exchange(client_id=p['client_id'],grant_type='refresh_token',refresh_token=p['refresh_token'])
-            update(p,grant)
-            save(ROOT/'accounts.json',profiles)
+            raise ValueError("请先授权 Theseus 使用 ChatGPT 套餐")
+        if p["expires"] < time.time() + 90:
+            if not p.get("refresh_token"):
+                raise ValueError("请重新登录 ChatGPT")
+            grant = exchange(
+                client_id=p["client_id"],
+                grant_type="refresh_token",
+                refresh_token=p["refresh_token"],
+            )
+            update(p, grant)
+            save(ROOT / "accounts.json", profiles)
             if not enabled(p):
-                raise ValueError('ChatGPT 未授予套餐使用权限')
-        return {'Authorization':'Bearer '+p['access_token']}
+                raise ValueError("ChatGPT 未授予套餐使用权限")
+        return {"Authorization": "Bearer " + p["access_token"]}
 
 
 def check_status(response):
-    if response.status_code==429:
-        raise ValueError('达到 ChatGPT 用量限制，请前往管理用量')
+    if response.status_code == 429:
+        raise ValueError("达到 ChatGPT 用量限制，请前往管理用量")
     if not response.is_success:
-        raise ValueError(f'ChatGPT 请求失败 ({response.status_code})，请检查账号授权与模型')
+        raise ValueError(f"ChatGPT 请求失败 ({response.status_code})，请检查账号授权与模型")
 
 
 def models(account):
-    response=httpx.get(RESOURCE+'/models',headers=token(account),timeout=20)
+    response = httpx.get(RESOURCE + "/models", headers=token(account), timeout=20)
     check_status(response)
-    return [{'id':m['slug'],'name':m.get('display_name') or m['slug']}
-            for m in response.json()['models'] if m.get('visibility')=='list']
+    return [
+        {"id": m["slug"], "name": m.get("display_name") or m["slug"]}
+        for m in response.json()["models"]
+        if m.get("visibility") == "list"
+    ]
 
 
 async def consume(lines):
-    parts=[]
+    parts = []
     async for line in lines:
-        if not line.startswith('data:'):
+        if not line.startswith("data:"):
             continue
-        if line[5:].strip()=='[DONE]':
+        if line[5:].strip() == "[DONE]":
             break
-        event=json.loads(line[5:])
-        typ=event.get('type')
-        if typ=='response.output_text.delta':
-            parts.append(event['delta'])
-        elif typ=='response.completed':
-            u=event['response'].get('usage') or {}
+        event = json.loads(line[5:])
+        typ = event.get("type")
+        if typ == "response.output_text.delta":
+            parts.append(event["delta"])
+        elif typ == "response.completed":
+            u = event["response"].get("usage") or {}
             if not parts:
-                raise ValueError('ChatGPT 没有返回文本')
-            return ''.join(parts),(u.get('input_tokens',0),u.get('output_tokens',0),
-                (u.get('input_tokens_details') or {}).get('cached_tokens',0))
-        elif typ in ('response.failed','response.incomplete','error'):
-            err=(event.get('response') or {}).get('error') or event
-            if 'usage' in str(err.get('code','')):
-                raise ValueError('ChatGPT 套餐用量受限，请前往管理用量')
-            raise ValueError('ChatGPT 未完成请求，请检查连接与授权')
-    raise ValueError('ChatGPT 响应中断，未收到完成事件')
+                raise ValueError("ChatGPT 没有返回文本")
+            return "".join(parts), (
+                u.get("input_tokens", 0),
+                u.get("output_tokens", 0),
+                (u.get("input_tokens_details") or {}).get("cached_tokens", 0),
+            )
+        elif typ in ("response.failed", "response.incomplete", "error"):
+            err = (event.get("response") or {}).get("error") or event
+            if "usage" in str(err.get("code", "")):
+                raise ValueError("ChatGPT 套餐用量受限，请前往管理用量")
+            raise ValueError("ChatGPT 未完成请求，请检查连接与授权")
+    raise ValueError("ChatGPT 响应中断，未收到完成事件")
 
 
-async def infer(account,model,prompt):
-    headers=await asyncio.to_thread(token,account)
+async def infer(account, model, prompt):
+    headers = await asyncio.to_thread(token, account)
     async with httpx.AsyncClient(timeout=150) as client:
-        async with client.stream('POST',RESOURCE+'/responses',headers=headers,json=dict(model=model,
-            input=[dict(role='user',content=prompt)],store=False,stream=True)) as r:
+        async with client.stream(
+            "POST",
+            RESOURCE + "/responses",
+            headers=headers,
+            json=dict(
+                model=model, input=[dict(role="user", content=prompt)], store=False, stream=True
+            ),
+        ) as r:
             check_status(r)
             return await consume(r.aiter_lines())

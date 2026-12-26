@@ -1,0 +1,279 @@
+"""Job manifests are immutable. Harbor owns all scoring and raw trial data."""
+
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from . import plan
+from .runtime import output
+from .tasks import HOME, ID, ROOT, catalog, digest, freeze, read, save
+
+RUNS = HOME / "runs"
+ACTIVE = ("queued", "running", "preparing", "stopping")
+PROVIDERS = ("oracle", "nop", "submit", "codex", "switch-codex", "claude", "chatgpt")
+
+
+class Request(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=90)
+    tasks: list[Annotated[str, Field(pattern=ID)]] = Field(min_length=1, max_length=100)
+    provider: Literal["oracle", "nop", "submit", "codex", "switch-codex", "claude", "chatgpt"] = (
+        "oracle"
+    )
+    samples: int = Field(default=1, ge=1, le=10)
+    parallel: int = Field(default=2, ge=1, le=8)
+    model: str = Field(default="", pattern=r"^([a-zA-Z0-9][a-zA-Z0-9.:_/@+-]{0,99})?$")
+    answers: dict[str, Annotated[str, Field(max_length=32000)]] = Field(default_factory=dict)
+    source: str = Field(default="", pattern=r"^([0-9a-f]{12})?$")
+    account: str = Field(default="", pattern=r"^([0-9a-f]{16})?$")
+
+
+def locate(job):
+    if not re.fullmatch("[0-9a-f]{12}", job) or not (RUNS / job / "manifest.json").is_file():
+        raise ValueError("找不到这次评测")
+    return RUNS / job
+
+
+def validate(spec):
+    if len(set(spec.tasks)) != len(spec.tasks) or not spec.name.strip():
+        raise ValueError("任务编号重复或评测名为空")
+    if spec.provider == "codex" and "using ChatGPT" not in output(["codex", "login", "status"]):
+        raise ValueError("请在终端运行 codex login，以 ChatGPT 登录。也可选择 CC Switch 配置")
+    if spec.provider == "chatgpt":
+        if spec.model not in {m["id"] for m in plan.models(spec.account)}:
+            raise ValueError("请选择账号可用的模型")
+    if spec.provider == "submit" and set(spec.answers) != set(spec.tasks):
+        raise ValueError("请为每个任务提交一份答案")
+    if spec.provider in ("oracle", "nop", "submit") and spec.model:
+        raise ValueError("离线评测不使用模型")
+    if spec.provider in ("codex", "switch-codex", "claude") and not shutil.which(
+        "claude" if spec.provider == "claude" else "codex"
+    ):
+        raise ValueError("未找到对应 CLI，请先安装")
+
+
+def enqueue(spec):
+    validate(spec)
+    previous = locate(spec.source) if spec.source else None
+    table = (
+        {t["id"]: t for t in read(previous / "manifest.json")["cases"]} if previous else catalog()
+    )
+    job = uuid.uuid4().hex[:12]
+    folder = RUNS / job
+    folder.mkdir(mode=0o700, parents=True)
+    cases = []
+    try:
+        for key in spec.tasks:
+            if key not in table:
+                raise ValueError(f"找不到任务 {key}")
+            item = table[key]
+            if spec.provider == "submit" and item["rule"] == "native":
+                raise ValueError("原生终端任务不支持提交文本答案")
+            dest = folder / "dataset" / key
+            if previous:
+                shutil.copytree(previous / "dataset" / key, dest)
+                if digest(dest) != item["version"]:
+                    raise ValueError("原评测快照已变化，请重新选择任务")
+                cases.append(item)
+            else:
+                cases.append(freeze(item, dest))
+            if spec.provider == "oracle" and not (dest / "solution/solve.sh").is_file():
+                raise ValueError(f"{key} 缺少 Oracle 参考解")
+        if spec.provider == "submit":
+            save(folder / "answers.json", spec.answers)
+        manifest = dict(
+            id=job, created=time.time(), cases=cases, **spec.model_dump(exclude={"answers"})
+        )
+        save(folder / "state.json", dict(status="queued"))
+        save(folder / "manifest.json", manifest)
+        with (folder / "console.log").open("ab") as log:
+            p = subprocess.Popen(
+                [sys.executable, "-m", "theseus.worker", job],
+                cwd=ROOT,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                env=dict(os.environ, THESEUS_HOME=str(HOME)),
+            )
+            (folder / "pid").write_text(str(p.pid))
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    return job
+
+
+def elapsed(block):
+    try:
+        return round(
+            (
+                datetime.fromisoformat(block["finished_at"])
+                - datetime.fromisoformat(block["started_at"])
+            ).total_seconds(),
+            3,
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def score(raw):
+    rewards = (raw.get("verifier_result") or {}).get("rewards") or {}
+    if not rewards or raw.get("reward_valid") is False:
+        return None
+    if raw.get("exception_info") and raw.get("reward_valid") is not True:
+        return None
+    val = rewards.get("reward", next(iter(rewards.values())) if len(rewards) == 1 else None)
+    return val if type(val) in (int, float) and math.isfinite(val) else None
+
+
+def tail(path):
+    if not path.is_file() or path.is_symlink():
+        return ""
+    with path.open("rb") as f:
+        f.seek(max(0, path.stat().st_size - 14000))
+        val = f.read().decode(errors="replace")
+    val = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", val).replace(str(Path.home()), "~")
+    return re.sub(
+        r'(?i)(bearer\s+|sk-|ghp_|github_pat_|(?:api[_-]?key|access_token|refresh_token)["\s:=]+)[^\s"\']+',
+        r"\1***",
+        val,
+    )
+
+
+def trial_data(folder, raw):
+    error = raw.get("exception_info") or {}
+    result = raw.get("agent_result") or {}
+    value = score(raw)
+    reason = (
+        error.get("exception_message") or error.get("message") or error.get("exception_type") or ""
+    )
+    if value is None and not reason:
+        reason = "没有可用的 reward，或多项奖励缺少总分"
+    return dict(
+        id=folder.name,
+        task=raw["task_name"],
+        score=value,
+        error=reason[:500],
+        status="error" if value is None else "pass" if value >= 1 else "fail",
+        seconds=elapsed(raw),
+        started=raw.get("started_at"),
+        input=result.get("n_input_tokens"),
+        output=result.get("n_output_tokens"),
+        cache=result.get("n_cache_tokens"),
+        cost=result.get("cost_usd"),
+        phases={
+            k: elapsed(raw.get(k))
+            for k in ("environment_setup", "agent_setup", "agent_execution", "verifier")
+        },
+    )
+
+
+def trials(folder):
+    out = []
+    for path in (folder / "jobs" / folder.name).glob("*/result.json"):
+        raw = read(path)
+        if raw and raw.get("finished_at") and raw.get("task_name"):
+            out.append(trial_data(path.parent, raw))
+    return sorted(out, key=lambda t: t.get("started") or "")
+
+
+def coverage(task_ids, items):
+    """Count each expected task once, using its latest attempt, including failures."""
+    if task_ids is None:
+        return None
+    latest = {}
+    for t in sorted(items, key=lambda row: row.get("started") or ""):
+        latest[t["task"]] = t["score"]
+    expected = set(task_ids)
+    return dict(
+        total=len(expected),
+        scored=sum(latest.get(k) is not None for k in expected),
+        errors=sum(k in latest and latest[k] is None for k in expected),
+        missing=len(expected - latest.keys()),
+    )
+
+
+def summary(folder, details=False):
+    manifest = read(folder / "manifest.json")
+    state = read(folder / "state.json")
+    live = state["status"] in ACTIVE
+    if live and (folder / "pid").exists():
+        try:
+            os.kill(int((folder / "pid").read_text()), 0)
+        except (OSError, ValueError):
+            state.update(status="error", message="运行进程已中断，请重新评测")
+    if live and (folder / "stop").exists() and state["status"] in ACTIVE:
+        state["status"] = "stopping"
+    items = trials(folder) if live else read(folder / "trials.json")
+    if items is None:
+        items = trials(folder)
+    scores = [t["score"] for t in items if t["score"] is not None]
+    counts = {k: sum(t["status"] == k for t in items) for k in ("pass", "fail", "error")}
+    total = len(manifest["tasks"]) * manifest["samples"]
+    result = {
+        **manifest,
+        **state,
+        "total": total,
+        "count": len(items),
+        "counts": counts,
+        "rate": counts["pass"] / len(scores) if scores else None,
+        "mean": sum(scores) / len(scores) if scores else None,
+        "seconds": round((state.get("ended") or time.time()) - state["started"], 2)
+        if state.get("started")
+        else None,
+        "tokens": sum((t.get("input") or 0) + (t.get("output") or 0) for t in items)
+        if any(t.get("input") is not None for t in items)
+        else None,
+        "coverage": coverage(manifest["tasks"], items),
+        "trials": items,
+        "reviews": read(folder / "reviews.json", {}),
+    }
+    result.pop("account", None)
+    if details:
+        result["log"] = (
+            tail(folder / "jobs" / folder.name / "job.log") + "\n" + tail(folder / "console.log")
+        )
+        result["path"] = str(folder)
+        if manifest["provider"] == "submit":
+            result["answers"] = read(folder / "answers.json", {})
+    else:
+        result["cases"] = [
+            {k: t[k] for k in ("id", "title", "category", "version", "rule")}
+            for t in manifest["cases"]
+        ]
+    return result
+
+
+def history():
+    return sorted(
+        [summary(p.parent) for p in RUNS.glob("*/manifest.json")],
+        key=lambda x: x["created"],
+        reverse=True,
+    )
+
+
+def trial_detail(job, trial):
+    folder = locate(job)
+    if trial not in {t["id"] for t in trials(folder)}:
+        raise ValueError("找不到此试验")
+    path = folder / "jobs" / job / trial
+    check = path / "verifier/check.json"
+    raw = read(path / "result.json")
+    return dict(
+        check=read(check) if not check.is_symlink() else None,
+        trace=read(path / "agent/trajectory.json"),
+        log=tail(path / "trial.log"),
+        verifier=tail(path / "verifier/test-stdout.txt") + tail(path / "verifier/test-stderr.txt"),
+        rewards=(raw.get("verifier_result") or {}).get("rewards"),
+        checksum=raw.get("task_checksum"),
+    )

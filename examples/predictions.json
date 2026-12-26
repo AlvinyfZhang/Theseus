@@ -1,0 +1,7 @@
+{
+  "invoice-net": "1795.00",
+  "ticket-route": "{\"category\":\"支付\", \"priority\": \"P1\"}",
+  "clean-tags": "[\"ai\",\"ml\",\"data\"]",
+  "meeting-slot": "10:15",
+  "trace-percentile": "105"
+}

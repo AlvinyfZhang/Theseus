@@ -1,3 +1,3 @@
 #!/bin/bash
 set -eu
-python -I /tests/test_cases.py
+python -I /tests/verify.py
