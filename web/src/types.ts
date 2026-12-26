@@ -107,6 +107,7 @@ export type Start = {
   provider?: string
 }
 export const providers: Record<string, string> = {
+  service: '外部 Agent 服务',
   classifier: '本地分类器',
   'codex-stream': 'Codex 流式',
   compatible: '兼容 API',

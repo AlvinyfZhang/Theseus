@@ -350,3 +350,55 @@ def test_routes_are_mounted():
         ]:
             assert client.get("/api/" + endpoint).status_code == 200
         assert client.post("/api/matrix", json={}).status_code == 403
+
+
+def test_external_agent_contract_and_no_gold(tmp_path):
+    import httpx
+
+    from theseus import service
+
+    spec = tasks.catalog()["atlas-expense"]
+    conf = service.Endpoint(url="https://agent.example.invalid/ask")
+    request = service.payload(conf, spec, "trial", "")
+    assert set(request) == {"question", "trial", "instruction"}
+    assert request["question"] == spec["prompt"]
+    conf.send_documents = True
+    assert service.payload(conf, spec, "trial", "")["documents"] == spec["documents"]
+    timing = Timing()
+    resp = httpx.Response(
+        200,
+        headers={"content-type": "text/event-stream"},
+        text='data: {"type":"delta","text":"OK"}\n\ndata: {"type":"final","result":{"tools":["search"],"retrieved":["a"]}}\n\n',
+    )
+    result = asyncio.run(service.parse(resp, timing))
+    assert result.answer == "OK" and timing.first is not None
+    tasks.save(tmp_path / "endpoints.json", {"x": {"url": "http://example.invalid/api"}})
+    with pytest.raises(ValueError):
+        service.endpoint("x")
+
+
+def test_external_agent_never_inherits_bm25(tmp_path):
+    tasks.save(tmp_path / "agent/telemetry.json", {"calls": [{"elapsed_ms": 10}], "service": {}})
+    t = dict(id="sample", task="atlas-expense", status="pass", score=1)
+    row = measurement(tmp_path, t, tasks.catalog()["atlas-expense"], dict(provider="service"))
+    assert row["values"].get("recall") is None
+    assert row["values"]["tools"] is None
+    tasks.save(
+        tmp_path / "agent/telemetry.json",
+        {"calls": [{"elapsed_ms": 10}], "service": {"retrieved": ["IT-01"], "tools": ["search"]}},
+    )
+    row = measurement(tmp_path, t, tasks.catalog()["atlas-expense"], dict(provider="service"))
+    assert row["values"]["recall"] == 0 and row["values"]["tools"] == 1
+
+
+def test_automatic_trace_projection():
+    raw = {
+        "messages": [
+            {"role": "user", "content": "Review?"},
+            {"role": "assistant", "content": "ok"},
+        ],
+        "expected": "ok",
+    }
+    signal, _ = bench._from_record(raw)
+    assert signal.kind == "good" and signal.prompt == "Review?" and signal.actual == "ok"
+    assert bench.trace_summary(dict(item=signal.model_dump()))["turns"] == 2

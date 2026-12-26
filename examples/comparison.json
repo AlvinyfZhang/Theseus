@@ -1,0 +1,18 @@
+{
+  "name": "资料问答对照",
+  "tasks": ["atlas-expense", "atlas-stock"],
+  "samples": 1,
+  "parallel": 1,
+  "agents": [
+    {
+      "label": "Codex 简明",
+      "provider": "codex-stream",
+      "instruction": "尽量简洁，严格遵守输出格式和引用要求。"
+    },
+    {
+      "label": "Codex 核验",
+      "provider": "codex-stream",
+      "instruction": "核实资料的有效期、编号、实体和单位后，严格按要求输出答案并标注实际用到的资料。"
+    }
+  ]
+}

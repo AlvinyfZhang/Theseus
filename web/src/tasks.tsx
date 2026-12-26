@@ -20,6 +20,8 @@ const advice: Record<string, string> = {
   oracle: '运行题目自带的参考解，检查环境和判分器，不调用模型。',
   nop: '不执行任何操作，验证空结果能否被判为失败。不调用模型。',
   submit: '提供每道题的答案，由沙箱内的判分器评分。不调用模型，仅支持文本题。',
+  service:
+    '使用外部服务自己的工具、检索与记忆。题面和附加指令发送到本机登记的服务，附加资料由 endpoints.json 控制。仅支持单请求回答题。',
   classifier:
     '使用在流程与质检中训练过的分类器。在模型名称处填写已通过验收的版本编号，仅适用于文本分类题。',
   'codex-stream':
@@ -192,6 +194,7 @@ export function RunForm({
               value={provider}
               set={(p) => {
                 setProvider(p)
+                if (p === 'service') setRuntime('')
                 setModel('')
                 setError('')
               }}
@@ -222,16 +225,18 @@ export function RunForm({
             ))}
           {!offline && !plan && (
             <label>
-              模型名称（可选）
+              {provider === 'service' ? '外部 Agent 服务编号' : '模型名称（可选）'}
               <input
-                placeholder="留空使用 CLI 默认值"
+                placeholder={
+                  provider === 'service' ? '填写 endpoints.json 中的编号' : '留空使用 CLI 默认值'
+                }
                 value={model}
                 maxLength={100}
                 onChange={(e) => setModel(e.target.value)}
               />
             </label>
           )}
-          <RuntimeSelect value={runtime} set={setRuntime} />
+          {provider !== 'service' && <RuntimeSelect value={runtime} set={setRuntime} />}
           {!offline && (
             <details>
               <summary>Agent 附加指令</summary>

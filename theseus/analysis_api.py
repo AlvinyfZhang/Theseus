@@ -33,6 +33,7 @@ class AgentSpec(Contract):
         "chatgpt",
         "compatible",
         "classifier",
+        "service",
     ]
     model: str = Field(default="", pattern=r"^([a-zA-Z0-9][a-zA-Z0-9.:_/@+-]{0,99})?$")
     instruction: str = Field(default="", max_length=5000)

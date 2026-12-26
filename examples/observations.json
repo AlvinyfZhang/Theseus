@@ -1,0 +1,26 @@
+{
+  "atlas-expense": {
+    "answer": "7\n[ref:HR-02]",
+    "observation": {
+      "latency_ms": 2100,
+      "first_token_ms": 720,
+      "input_tokens": 1200,
+      "output_tokens": 18,
+      "cached_tokens": 200,
+      "retrieved": ["HR-01", "HR-02"],
+      "citations": ["HR-02"]
+    }
+  },
+  "atlas-stock": {
+    "answer": "48\n[ref:S1]",
+    "observation": {
+      "latency_ms": 1500,
+      "first_token_ms": 480,
+      "input_tokens": 1400,
+      "output_tokens": 20,
+      "cached_tokens": 300,
+      "retrieved": ["S1", "S3"],
+      "citations": ["S1"]
+    }
+  }
+}

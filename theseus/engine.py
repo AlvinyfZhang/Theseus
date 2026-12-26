@@ -32,6 +32,7 @@ PROVIDERS = (
     "codex-stream",
     "compatible",
     "classifier",
+    "service",
 )
 
 
@@ -50,6 +51,7 @@ class Request(BaseModel):
         "codex-stream",
         "compatible",
         "classifier",
+        "service",
     ] = "oracle"
     samples: int = Field(default=1, ge=1, le=10)
     parallel: int = Field(default=2, ge=1, le=8)
@@ -85,6 +87,12 @@ def validate(spec):
         spec.provider != "submit" or set(spec.observations) - set(spec.tasks)
     ):
         raise ValueError("只允许为已选的导入答案提供观测数据")
+    if spec.provider == "service":
+        from .service import endpoint
+
+        endpoint(spec.model)
+        if spec.runtime:
+            raise ValueError("外部 Agent 使用自己的工具与运行环境，请选默认方案")
     if spec.provider == "classifier":
         from .quality import model_data
 
@@ -127,7 +135,7 @@ def enqueue(spec, *, candidates=None, defer=False):
                 raise ValueError(f"找不到任务 {key}")
             item = table[key]
             if (
-                spec.provider in ("submit", "classifier")
+                spec.provider in ("submit", "classifier", "service")
                 and item["rule"] == "native"
                 and not item.get("text_answer")
             ):
@@ -140,6 +148,8 @@ def enqueue(spec, *, candidates=None, defer=False):
                 cases.append(item)
             else:
                 cases.append(freeze(item, dest))
+            if spec.provider == "service" and (dest / "theseus-simulator.json").exists():
+                raise ValueError("此服务适配器按完整请求收集结果，请用单请求任务")
             if spec.provider == "oracle" and not (dest / "solution/solve.sh").is_file():
                 raise ValueError(f"{key} 缺少 Oracle 参考解")
         if spec.provider == "submit":

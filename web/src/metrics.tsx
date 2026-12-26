@@ -228,6 +228,7 @@ function AgentEditor({
           change({
             ...a,
             provider,
+            runtime: provider === 'service' ? '' : a.runtime,
             model: '',
             account: provider === 'chatgpt' ? available[0]?.id || '' : '',
           })
@@ -258,7 +259,11 @@ function AgentEditor({
             aria-label="模型名称"
             value={a.model}
             placeholder={
-              ['compatible', 'classifier'].includes(a.provider) ? '填写模型 ID' : '留空使用默认模型'
+              a.provider === 'service'
+                ? '填写 endpoints.json 中的服务编号'
+                : ['compatible', 'classifier'].includes(a.provider)
+                  ? '填写模型 ID'
+                  : '留空使用默认模型'
             }
             onChange={(e) => change({ ...a, model: e.target.value })}
           />
@@ -274,7 +279,11 @@ function AgentEditor({
           onChange={(e) => change({ ...a, instruction: e.target.value })}
         />
       )}
-      <RuntimeSelect value={a.runtime} set={(runtime) => change({ ...a, runtime })} />
+      {a.provider === 'service' ? (
+        <small>向已登记的 Agent 发送题面。服务独立执行检索与工具调用，回传结果并由 Harbor 评分。</small>
+      ) : (
+        <RuntimeSelect value={a.runtime} set={(runtime) => change({ ...a, runtime })} />
+      )}
       {a.provider === 'compatible' && (
         <small>从启动环境读取 THESEUS_API_BASE 和 THESEUS_API_KEY。</small>
       )}

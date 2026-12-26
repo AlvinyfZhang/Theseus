@@ -237,6 +237,19 @@ class WorkbenchAgent(BaseAgent):
             if spec.get("instruction"):
                 prompt = spec["instruction"] + "\n\n" + prompt
             timing = Timing()
+            if provider == "service":
+                from .service import request
+
+                case = next(c for c in spec["cases"] if c["id"] == task)
+                result, usage = await request(
+                    model, case, self.logs_dir.parent.name, spec.get("instruction", ""), timing
+                )
+                calls.append(timing.finish(usage))
+                save(
+                    self.logs_dir / "telemetry.json",
+                    dict(calls=calls, service=result.model_dump(exclude={"answer"})),
+                )
+                return result.answer, usage
             if provider == "chatgpt":
                 from .plan import infer
 

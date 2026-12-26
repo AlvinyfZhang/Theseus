@@ -194,6 +194,9 @@ def measurement(path, trial, case, spec, prices=None):
         reply = check["actual"]
     manual = spec.get("provider") == "submit"
     override = spec.get("observations", {}).get(case["id"], {}) if manual else {}
+    external = spec.get("provider") == "service"
+    if external:
+        override = events.get("service", {})
     answer = case.get("rule") != "native" or case.get("text_answer")
     valid = trial["score"] is not None
     ok = trial["status"] == "pass"
@@ -259,6 +262,13 @@ def measurement(path, trial, case, spec, prices=None):
             hits = len(keys & {k.strip() for k in reply.splitlines()})
         if keys:
             v["answer_recall"] = 100 * hits / len(keys)
+    if external:
+        v["tools"] = len(override["tools"]) if override.get("tools") is not None else None
+        v["calls"] = override.get("model_calls")
+        if v.get("ttft") is None and override.get("first_token_ms") is not None:
+            v["ttft"] = override["first_token_ms"]
+            meta["source"] = "总耗时实测 · 首段由 Agent 上报"
+        meta["tools"] = override.get("tools")
     if refs is not None:
         refs = list(dict.fromkeys(refs))
         v["refs"] = len(refs)
@@ -269,7 +279,9 @@ def measurement(path, trial, case, spec, prices=None):
                 v[out] = v[raw] * 1000 / v["latency"]
     found = override.get("retrieved")
     if found is not None:
-        meta["retrieval"] = "导入检索"
+        meta["retrieval"] = "Agent 上报" if external else "导入检索"
+    elif external:
+        meta["retrieval"] = "Agent 未上报"
     elif case.get("retrieved") is not None and calls and not manual:
         found = case["retrieved"]
         meta["retrieval"] = "任务检索"
