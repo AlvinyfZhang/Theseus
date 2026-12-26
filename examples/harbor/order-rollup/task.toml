@@ -1,0 +1,12 @@
+schema_version = "1.4"
+[metadata]
+title = "编写订单汇总脚本"
+category = "终端编程"
+[environment]
+docker_image = "python:3.12-slim"
+cpus = 1
+memory_mb = 512
+[agent]
+timeout_sec = 240
+[verifier]
+timeout_sec = 30

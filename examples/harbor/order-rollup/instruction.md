@@ -1,0 +1,1 @@
+请在 /tmp/rollup.py 编写一个可执行的 Python 3 命令行程序。标准输入为 JSON 数组，每行订单包含 region、status、amount 三个键。amount 是整数分。只统计 paid（加）和 refunded（减），忽略其他状态。按去掉首尾空格并转小写的 region 汇总，保留合计为 0 的地区。标准输出仅为一个 JSON 对象。空输入数组返回 {}。无需任何第三方库。你可以通过 python /tmp/rollup.py 测试。
