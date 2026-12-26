@@ -29,6 +29,15 @@ def main():
     run.add_argument("-n", type=int, default=2)
     run.add_argument("-k", type=int, default=1)
     run.add_argument("--wait", action="store_true")
+    run.add_argument("--runtime", default="")
+    run.add_argument("--instruction", default="")
+    run.add_argument("--observations", type=Path)
+    analysis = sub.add_parser("metrics")
+    analysis.add_argument("jobs", nargs="+")
+    analysis.add_argument("--scope", choices=["common", "all"], default="common")
+    analysis.add_argument("--category", default="")
+    sub.add_parser("matrix").add_argument("config", type=Path)
+    sub.add_parser("feedback").add_argument("records", type=Path)
     sub.add_parser("import").add_argument("path", type=Path)
     rank = sub.add_parser("rank")
     rank.add_argument("user")
@@ -59,6 +68,26 @@ def main():
         case "history":
             for j in engine.history():
                 print(j["id"], j["status"], j["name"], j["counts"], sep="\t")
+        case "metrics":
+            from .analysis_api import Analysis, analyze
+
+            print(dump(analyze(Analysis(ids=args.jobs, scope=args.scope, category=args.category))))
+        case "matrix":
+            from .analysis_api import Matrix, matrix
+
+            print(dump(matrix(Matrix.model_validate_json(args.config.read_text()))))
+        case "feedback":
+            import json
+
+            from .bench import ingest_records
+
+            print(
+                dump(
+                    ingest_records(
+                        [json.loads(s) for s in args.records.read_text().splitlines() if s.strip()]
+                    )
+                )
+            )
         case "import":
             import_cases(
                 [
@@ -84,6 +113,9 @@ def main():
                     parallel=args.n,
                     model=args.model,
                     account=args.account,
+                    runtime=args.runtime,
+                    instruction=args.instruction,
+                    observations=read(args.observations) if args.observations else {},
                     answers=read(args.answers) if args.answers else {},
                 )
             )

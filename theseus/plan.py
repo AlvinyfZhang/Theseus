@@ -236,7 +236,7 @@ def models(account):
     ]
 
 
-async def consume(lines):
+async def consume(lines, timing=None):
     parts = []
     async for line in lines:
         if not line.startswith("data:"):
@@ -246,11 +246,17 @@ async def consume(lines):
         event = json.loads(line[5:])
         typ = event.get("type")
         if typ == "response.output_text.delta":
+            if timing:
+                timing.delta(event["delta"])
             parts.append(event["delta"])
         elif typ == "response.completed":
             u = event["response"].get("usage") or {}
+            if timing:
+                timing.model = event["response"].get("model")
             if not parts:
                 raise ValueError("ChatGPT 没有返回文本")
+            if "input_tokens" not in u or "output_tokens" not in u:
+                return "".join(parts), None
             return "".join(parts), (
                 u.get("input_tokens", 0),
                 u.get("output_tokens", 0),
@@ -264,7 +270,7 @@ async def consume(lines):
     raise ValueError("ChatGPT 响应中断，未收到完成事件")
 
 
-async def infer(account, model, prompt):
+async def infer(account, model, prompt, timing=None):
     headers = await asyncio.to_thread(token, account)
     async with httpx.AsyncClient(timeout=150) as client:
         async with client.stream(
@@ -276,4 +282,4 @@ async def infer(account, model, prompt):
             ),
         ) as r:
             check_status(r)
-            return await consume(r.aiter_lines())
+            return await consume(r.aiter_lines(), timing)

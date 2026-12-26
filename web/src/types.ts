@@ -1,4 +1,4 @@
-export type Rule = 'exact' | 'json' | 'number' | 'native'
+export type Rule = 'exact' | 'json' | 'number' | 'native' | 'set' | 'keywords' | 'contains'
 export type Task = {
   id: string
   title: string
@@ -6,10 +6,14 @@ export type Task = {
   prompt: string
   expected: string
   rule: Rule
+  documents?: Record<string, string>
+  relevant?: string[]
+  top_k?: number
+  text_answer?: boolean
   source?: string
   version?: string
 }
-export type Review = { label: string; note: string; resolved: boolean }
+export type Review = { grounding?: string; label: string; note: string; resolved: boolean }
 export type Trial = {
   id: string
   task: string
@@ -32,6 +36,13 @@ export type Run = {
   samples: number
   model: string
   source: string
+  runtime?: string
+  runtime_info?: { name: string; project: string; actor: string; backend: string }
+  group?: string
+  agent_label?: string
+  instruction?: string
+  price?: { input: number; output: number; cached: number | null }
+  observations?: Record<string, unknown>
   cases: Task[]
   answers?: Record<string, string>
   created: number
@@ -55,6 +66,10 @@ export type Run = {
   harbor?: string
 }
 export type Detail = {
+  observation?: {
+    values: Record<string, number | null>
+    meta: { retrieved?: string[]; citations?: string[]; model: string; source: string }
+  }
   check?: { actual: string | null; expected: string; rule: Rule }
   trace?: {
     steps: {
@@ -83,8 +98,18 @@ export type Status = {
   folder: string
 }
 export type Account = { id: string; label: string; enabled: boolean; connected: boolean }
-export type Start = { ids?: string[]; base?: Run; provider?: string }
+export type Start = {
+  model?: string
+  runtime?: string
+  multi?: boolean
+  ids?: string[]
+  base?: Run
+  provider?: string
+}
 export const providers: Record<string, string> = {
+  classifier: '本地分类器',
+  'codex-stream': 'Codex 流式',
+  compatible: '兼容 API',
   codex: 'Codex CLI',
   chatgpt: 'ChatGPT 直连',
   'switch-codex': 'Codex · CC Switch',
@@ -94,6 +119,9 @@ export const providers: Record<string, string> = {
   submit: '导入答案',
 }
 export const rules: Record<Rule, string> = {
+  set: '行集合相等',
+  contains: '包含文本',
+  keywords: '全部关键词',
   json: 'JSON 结构',
   number: '数值相等',
   exact: '文本匹配',

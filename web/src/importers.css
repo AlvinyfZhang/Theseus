@@ -1,0 +1,74 @@
+.inspector {
+  display: grid;
+  grid-template-columns: minmax(260px, 32%) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.inspector .card {
+  gap: 13px;
+}
+.inspector h2,
+.inspector p {
+  overflow-wrap: anywhere;
+}
+.inspector textarea.mono {
+  font:
+    13px/1.65 ui-monospace,
+    monospace;
+  background: #fbfcff;
+}
+.inspector .tabs button {
+  flex: 1;
+}
+.sourceTile {
+  border-radius: 8px;
+  padding: 12px 15px;
+  font-size: 14px;
+  text-align: left;
+  background: #f7f8fb;
+}
+.sourceTile.chosen,
+.sourceTile:hover {
+  background: #eceeff;
+  color: var(--purple);
+  font-weight: 600;
+}
+.sourceTile.chosen {
+  box-shadow: inset 3px 0 var(--purple);
+}
+.slideShot {
+  background: #f6f7fa;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.issues {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.issues div {
+  display: grid;
+  gap: 6px;
+  background: #f6f8fc;
+  padding: 10px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.taskPreviews {
+  max-height: 430px;
+  overflow: auto;
+}
+.taskPreviews details {
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 810px) {
+  .inspector {
+    grid-template-columns: 1fr;
+  }
+  .issues {
+    grid-template-columns: 1fr 1fr;
+  }
+}

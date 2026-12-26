@@ -1,0 +1,273 @@
+.shell aside .brand {
+  padding-block: 20px;
+}
+.shell aside nav {
+  padding: 0 0 14px;
+}
+.shell aside nav + nav {
+  padding-top: 15px;
+}
+.shell aside .nav-link {
+  height: 38px;
+  gap: 10px;
+  padding: 0 12px;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.shell aside .overline {
+  padding-bottom: 6px;
+}
+@media (max-height: 870px) {
+  .shell aside .nav-link {
+    height: 34px;
+    margin: 1px 0;
+  }
+  .shell aside .brand {
+    padding-block: 16px;
+  }
+  .shell aside nav {
+    padding-bottom: 9px;
+  }
+  .shell aside nav + nav {
+    padding-top: 9px;
+  }
+  .shell aside .side-bottom {
+    padding: 5px 0 12px;
+  }
+}
+.measurePage {
+  gap: 18px;
+}
+.measurePage .picker {
+  max-width: min(470px, 100%);
+}
+.agentLanes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
+}
+.lane,
+.agentConfig {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fafbfe;
+  padding: 15px 16px;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+.lane b,
+.agentConfig b {
+  overflow-wrap: anywhere;
+}
+.lane i,
+.miniMetrics i,
+.agentConfig i,
+.measureTable i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 10px;
+  margin-right: 8px;
+  flex: none;
+}
+.lane small {
+  color: #667289;
+}
+.agentConfig {
+  display: flex;
+  gap: 12px;
+}
+.matrixSettings,
+.rateInputs {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 12px;
+}
+.rateInputs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 12px;
+}
+.meterPrice {
+  padding: 10px;
+  background: #f6f7fb;
+  border-radius: 8px;
+}
+.matrixChoices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  max-height: 180px;
+}
+.matrixChoices .option {
+  border-top: 1px solid var(--line);
+}
+.miniMetrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+.miniMetrics .card {
+  padding: 17px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.miniMetrics .card > div:first-child {
+  font-size: 13px;
+  color: #647089;
+}
+.miniMetrics strong {
+  font-size: 22px;
+  font-weight: 630;
+  letter-spacing: -0.6px;
+}
+.miniMetrics svg {
+  color: var(--purple);
+}
+.measureTable {
+  table-layout: auto;
+}
+.measureTable th:not(:first-child) {
+  min-width: 195px;
+}
+.measureTable th a {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.measureTable th a:hover {
+  color: var(--purple);
+}
+.measureTable td:first-child,
+.measureTable th:first-child {
+  white-space: normal;
+  max-width: 370px;
+  min-width: 250px;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: white;
+}
+.measureTable th:first-child {
+  background: #f9fafe;
+}
+.measureTable td:first-child > div {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  margin-top: 4px;
+}
+.measureTable td:not(:first-child) {
+  padding: 16px 20px;
+}
+.measureTable td:not(:first-child) b {
+  font-size: 16px;
+}
+.measureTable tbody .measureGroup td {
+  background: #f5f7fb;
+  color: #67748a;
+  font-size: 12px;
+  font-weight: 600;
+  height: auto;
+  padding-block: 9px;
+  letter-spacing: 0.3px;
+}
+.measureTable tr:hover td {
+  background-color: #fbfbff;
+}
+.refCell {
+  min-width: 160px;
+  max-width: 320px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.hbar {
+  height: 6px;
+  border-radius: 10px;
+  background: #eff1f7;
+  margin-top: 7px;
+}
+.hbar span {
+  display: block;
+  height: 100%;
+  border-radius: 10px;
+  transition: width 0.25s;
+}
+.aggregateScore {
+  font-size: 35px;
+  font-weight: 650;
+  color: var(--purple);
+}
+.scoring table {
+  margin: 15px 0;
+}
+.scoring input {
+  max-width: 100px;
+}
+.measurePage .scroll {
+  max-height: 78vh;
+}
+.measurePage .scroll thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+@media (max-width: 950px) {
+  .miniMetrics {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .measurePage .between {
+    flex-wrap: wrap;
+  }
+  .measurePage .picker {
+    max-width: 100%;
+  }
+}
+@media (max-width: 560px) {
+  .matrixChoices,
+  .matrixSettings {
+    grid-template-columns: 1fr;
+  }
+  .miniMetrics strong {
+    font-size: 16px;
+  }
+  .miniMetrics .card {
+    padding: 13px;
+  }
+  .measureTable td:first-child,
+  .measureTable th:first-child {
+    min-width: 132px;
+    max-width: 132px;
+    font-size: 12px;
+    padding: 8px 10px;
+  }
+  .measureTable td:first-child > div {
+    font-size: 10px;
+  }
+  .measureTable td:not(:first-child) {
+    padding: 12px 10px;
+  }
+  .measureTable th:not(:first-child) {
+    min-width: 160px;
+  }
+}
+.flowGate {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) 69px minmax(70px, 0.5fr) 20px;
+  gap: 8px;
+  align-items: center;
+}
+.flowGate .picker {
+  padding-inline: 8px;
+}
+@media (max-width: 470px) {
+  .flowGate {
+    grid-template-columns: 1fr 1fr;
+  }
+  .flowGate .picker {
+    width: 100%;
+  }
+}

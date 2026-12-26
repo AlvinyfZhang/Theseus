@@ -2,6 +2,14 @@ import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowUpRight,
+  ChartNoAxesColumn,
+  ClipboardCheck,
+  Users,
+  Boxes,
+  ListChecks,
+  Download,
+  ScanLine,
+  MonitorCog,
   ChevronRight,
   CircleHelp,
   Database,
@@ -22,14 +30,27 @@ import { Button, Empty, External, Modal, PageTitle, Warning } from './ui'
 import { Compare, Failures, History as RunList, RunPage } from './results'
 import { Overview } from './overview'
 import { RunForm, Library } from './tasks'
+import { MatrixModal, MetricsPage } from './metrics'
+import { QualityPage } from './quality'
+import { BenchPage } from './bench'
+import { LabPage } from './lab'
+import { ImportersPage } from './importers'
 import './styles.css'
 
 const links = [
   { page: 'overview', label: '评测总览', Icon: LayoutDashboard },
+  { page: 'ability', label: '单 Agent 能力', Icon: ChartNoAxesColumn },
+  { page: 'matrix', label: '多 Agent 横评', Icon: Users },
   { page: 'runs', label: '运行记录', Icon: History },
+  { page: 'compare', label: '逐题对比', Icon: GitCompareArrows },
   { page: 'tasks', label: '任务库', Icon: Database },
-  { page: 'compare', label: '对比分析', Icon: GitCompareArrows },
+  { page: 'bench', label: 'Benchmark 中心', Icon: Boxes },
+  { page: 'importers', label: '基准与专项接入', Icon: Download },
+  { page: 'slides', label: 'PPT 渲染验收', Icon: ScanLine },
   { page: 'failures', label: '失败回流', Icon: FileWarning },
+  { page: 'feedback', label: '反馈与验收', Icon: ListChecks },
+  { page: 'quality', label: '流程与质检', Icon: ClipboardCheck },
+  { page: 'lab', label: '运行与沙箱', Icon: MonitorCog },
   { page: 'settings', label: '模型与环境', Icon: Settings2 },
   { page: 'guide', label: '使用指南', Icon: CircleHelp },
 ]
@@ -117,7 +138,10 @@ function Settings({
         <div className="setting">
           <div>
             <b>Codex CLI · ChatGPT 登录</b>
-            <p>调用本机官方 CLI，使用已有的 ChatGPT 登录。订阅模式忽略用户的供应商配置。</p>
+            <p>
+              首 token 测速请选择 Codex 流式。传统 CLI 入口只返回整段回答，适合旧记录复测。两者均使用
+              ChatGPT 登录。
+            </p>
             <small>
               {status?.codex || '未检测到 CLI'} ·{' '}
               {status?.chatgpt ? '已通过 ChatGPT 登录' : '请在终端运行 codex login'}
@@ -220,6 +244,15 @@ function Guide() {
     <>
       <PageTitle title="使用指南" sub="Theseus · 本地 Agent 评测工作台" />
       <div className="card padded prose">
+        <h2>单 Agent 能力与多 Agent 横评</h2>
+        <p>
+          在「单 Agent 能力」中选一次运行，可打开加权分并调整每项指标的目标和权重。新建测试后选择 Codex
+          流式与两道检索问答，可实际采集首段文本、引用和检索数据。
+        </p>
+        <p>
+          在「多 Agent 横评」配置 2 到 12 组，或选已有运行。默认对齐任务编号和版本，支持导出独立
+          HTML、CSV 和 JSON。没有整体排名。使用套餐时没有直接费用，单价可按需手动设置。
+        </p>
         <h2>从第一道题开始</h2>
         <ol>
           <li>进入「任务库」，点击题目查看判分规则。勾选任务后点击「评测所选」。</li>
@@ -229,7 +262,7 @@ function Guide() {
             CLI。题面及必要的终端输出会发给所选服务。
           </li>
           <li>
-            在运行记录中打开任一试验查看判分证据。在「失败回流」添加标注，按原始快照复测，用「对比分析」核对变化。覆盖情况看每题最后一次试验，奖励对比使用该题所有有效试验的平均分。
+            在运行记录中打开任一试验查看判分证据。在「失败回流」添加标注，按原始快照复测，用「逐题对比」核对变化。覆盖情况看每题最后一次试验，奖励对比使用该题所有有效试验的平均分。
           </li>
         </ol>
         <h2>分数怎么读</h2>
@@ -241,6 +274,17 @@ function Guide() {
         <p>
           总览的比率按有效试验加权，包括对照组。选择具体 Agent 可单独查看。趋势横轴为最近 12
           个已完成运行的顺序，点击数据点可打开记录。耗时含容器准备与清理。
+        </p>
+        <h2>让失败样本进入正式题集</h2>
+        <p>
+          试验详情中选择「转入验收」，核实题面和依据，使用「沙箱复验原答案」重测候选题。分派评审后由专家通过或退回，存在分歧时由第三人仲裁。通过后选目标
+          Benchmark 草稿并入库。题集整体验收通过后，填写版本号与发布说明，本地 Git
+          保存版本。可按版本做横评、设置每周回归。
+        </p>
+        <p>
+          运行方案可配置多轮、检查点和沙箱身份。Docker 检查点保留主容器可写层与 Agent
+          状态，不恢复进程内存、挂载卷、外部服务或历史网络响应。旧试验只能按记录尝试重建。回放页面运行验证后会锁定分支，避免后续
+          Agent 读取答案。
         </p>
         <h2>添加自己的任务</h2>
         <p>
@@ -278,7 +322,7 @@ function App() {
   const [preset, setPreset] = useState<Start>(),
     [error, setError] = useState(''),
     [loaded, setLoaded] = useState(false)
-  const [page = 'overview', id] = hash.slice(1).split('/')
+  const [page = 'overview', id] = hash.slice(1).split('?')[0].split('/')
   const current = links.find((l) => l.page === page) || links[0]
   const refresh = useCallback(async () => {
     try {
@@ -345,6 +389,16 @@ function App() {
     0,
   )
   const launch = () => setPreset({})
+  const common = {
+    tasks,
+    runs,
+    start: setPreset,
+    refresh: async () => {
+      await Promise.all([refresh(), loadTasks()])
+    },
+    tab: hash.slice(1),
+  }
+
   const nav = (start: number, end: number) =>
     links.slice(start, end).map(({ Icon, page: p, label }) => {
       const count = p === 'failures' ? todo : p === 'runs' ? running : 0
@@ -376,8 +430,12 @@ function App() {
           {nav(0, 5)}
         </nav>
         <nav>
+          <div className="overline">任务与数据</div>
+          {nav(5, 11)}
+        </nav>
+        <nav>
           <div className="overline">配置与支持</div>
-          {nav(5, 7)}
+          {nav(11, links.length)}
         </nav>
         <div className="side-bottom">
           <div className="engine">
@@ -448,6 +506,16 @@ function App() {
             )
           ) : page === 'tasks' ? (
             <Library tasks={tasks} start={setPreset} refresh={loadTasks} />
+          ) : page === 'ability' || page === 'matrix' ? (
+            <MetricsPage key={hash} {...common} id={id} accounts={accounts} multi={page === 'matrix'} />
+          ) : page === 'bench' || page === 'feedback' ? (
+            <BenchPage key={hash} {...common} />
+          ) : page === 'importers' || page === 'slides' ? (
+            <ImportersPage key={page} {...common} />
+          ) : page === 'quality' ? (
+            <QualityPage runs={runs} start={setPreset} />
+          ) : page === 'lab' ? (
+            <LabPage {...common} />
           ) : page === 'compare' ? (
             <Compare runs={runs} id={id} key={id} />
           ) : page === 'failures' ? (
@@ -461,17 +529,28 @@ function App() {
           )}
         </main>
       </div>
-      {preset && (
-        <RunForm
+      {preset?.multi ? (
+        <MatrixModal
           preset={preset}
           tasks={tasks}
           accounts={accounts}
+          multi
           close={() => setPreset(undefined)}
-          refresh={() => {
-            refresh()
-            check()
-          }}
+          refresh={refresh}
         />
+      ) : (
+        preset && (
+          <RunForm
+            preset={preset}
+            tasks={tasks}
+            accounts={accounts}
+            close={() => setPreset(undefined)}
+            refresh={() => {
+              refresh()
+              check()
+            }}
+          />
+        )
       )}
     </div>
   )

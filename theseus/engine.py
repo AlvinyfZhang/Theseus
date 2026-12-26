@@ -15,30 +15,64 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import plan
+from .measurement import Observation, Price
 from .runtime import output
 from .tasks import HOME, ID, ROOT, catalog, digest, freeze, read, save
 
 RUNS = HOME / "runs"
 ACTIVE = ("queued", "running", "preparing", "stopping")
-PROVIDERS = ("oracle", "nop", "submit", "codex", "switch-codex", "claude", "chatgpt")
+PROVIDERS = (
+    "oracle",
+    "nop",
+    "submit",
+    "codex",
+    "switch-codex",
+    "claude",
+    "chatgpt",
+    "codex-stream",
+    "compatible",
+    "classifier",
+)
 
 
 class Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=90)
     tasks: list[Annotated[str, Field(pattern=ID)]] = Field(min_length=1, max_length=100)
-    provider: Literal["oracle", "nop", "submit", "codex", "switch-codex", "claude", "chatgpt"] = (
-        "oracle"
-    )
+    provider: Literal[
+        "oracle",
+        "nop",
+        "submit",
+        "codex",
+        "switch-codex",
+        "claude",
+        "chatgpt",
+        "codex-stream",
+        "compatible",
+        "classifier",
+    ] = "oracle"
     samples: int = Field(default=1, ge=1, le=10)
     parallel: int = Field(default=2, ge=1, le=8)
     model: str = Field(default="", pattern=r"^([a-zA-Z0-9][a-zA-Z0-9.:_/@+-]{0,99})?$")
     answers: dict[str, Annotated[str, Field(max_length=32000)]] = Field(default_factory=dict)
+    runtime: str = Field(default="", pattern=r"^([a-z][a-z0-9-]{0,47})?$")
+    branch: str = Field(default="", pattern=r"^([0-9a-f]{32})?$")
+    group: str = Field(default="", pattern=r"^([0-9a-f]{12})?$")
+    agent_label: str = Field(default="", max_length=64)
+    instruction: str = Field(default="", max_length=5000)
+    price: Price | None = None
+    observations: dict[str, Observation] = Field(default_factory=dict, max_length=100)
     source: str = Field(default="", pattern=r"^([0-9a-f]{12})?$")
     account: str = Field(default="", pattern=r"^([0-9a-f]{16})?$")
 
 
 def locate(job):
+    if re.fullmatch("[0-9a-f]{12}", job) and not (RUNS / job / "manifest.json").is_file():
+        from .bench import archived_source
+
+        archived = archived_source(job)
+        if archived:
+            return archived
     if not re.fullmatch("[0-9a-f]{12}", job) or not (RUNS / job / "manifest.json").is_file():
         raise ValueError("找不到这次评测")
     return RUNS / job
@@ -47,7 +81,20 @@ def locate(job):
 def validate(spec):
     if len(set(spec.tasks)) != len(spec.tasks) or not spec.name.strip():
         raise ValueError("任务编号重复或评测名为空")
-    if spec.provider == "codex" and "using ChatGPT" not in output(["codex", "login", "status"]):
+    if spec.observations and (
+        spec.provider != "submit" or set(spec.observations) - set(spec.tasks)
+    ):
+        raise ValueError("只允许为已选的导入答案提供观测数据")
+    if spec.provider == "classifier":
+        from .quality import model_data
+
+        if not model_data(spec.model)["passed"]:
+            raise ValueError("请使用通过留出验证的模型编号")
+    if spec.provider == "compatible" and (not spec.model or not os.getenv("THESEUS_API_BASE")):
+        raise ValueError("请设置模型 ID 并使用 THESEUS_API_BASE 启动服务")
+    if spec.provider in ("codex", "codex-stream") and "using ChatGPT" not in output(
+        ["codex", "login", "status"]
+    ):
         raise ValueError("请在终端运行 codex login，以 ChatGPT 登录。也可选择 CC Switch 配置")
     if spec.provider == "chatgpt":
         if spec.model not in {m["id"] for m in plan.models(spec.account)}:
@@ -62,11 +109,13 @@ def validate(spec):
         raise ValueError("未找到对应 CLI，请先安装")
 
 
-def enqueue(spec):
+def enqueue(spec, *, candidates=None, defer=False):
     validate(spec)
     previous = locate(spec.source) if spec.source else None
     table = (
-        {t["id"]: t for t in read(previous / "manifest.json")["cases"]} if previous else catalog()
+        {t["id"]: t for t in read(previous / "manifest.json")["cases"]}
+        if previous
+        else (candidates or catalog())
     )
     job = uuid.uuid4().hex[:12]
     folder = RUNS / job
@@ -77,7 +126,11 @@ def enqueue(spec):
             if key not in table:
                 raise ValueError(f"找不到任务 {key}")
             item = table[key]
-            if spec.provider == "submit" and item["rule"] == "native":
+            if (
+                spec.provider in ("submit", "classifier")
+                and item["rule"] == "native"
+                and not item.get("text_answer")
+            ):
                 raise ValueError("原生终端任务不支持提交文本答案")
             dest = folder / "dataset" / key
             if previous:
@@ -94,23 +147,32 @@ def enqueue(spec):
         manifest = dict(
             id=job, created=time.time(), cases=cases, **spec.model_dump(exclude={"answers"})
         )
+        from .lab_runtime import freeze_runtime
+
+        freeze_runtime(folder, manifest, previous)
         save(folder / "state.json", dict(status="queued"))
         save(folder / "manifest.json", manifest)
-        with (folder / "console.log").open("ab") as log:
-            p = subprocess.Popen(
-                [sys.executable, "-m", "theseus.worker", job],
-                cwd=ROOT,
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-                env=dict(os.environ, THESEUS_HOME=str(HOME)),
-            )
-            (folder / "pid").write_text(str(p.pid))
+        if not defer:
+            start_prepared(job)
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
         raise
     return job
+
+
+def start_prepared(job):
+    folder = RUNS / job
+    with (folder / "console.log").open("ab") as log:
+        p = subprocess.Popen(
+            [sys.executable, "-m", "theseus.worker", job],
+            cwd=ROOT,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            env=dict(os.environ, THESEUS_HOME=str(HOME)),
+        )
+        (folder / "pid").write_text(str(p.pid))
 
 
 def elapsed(block):
@@ -239,6 +301,9 @@ def summary(folder, details=False):
         "reviews": read(folder / "reviews.json", {}),
     }
     result.pop("account", None)
+    if not details:
+        result.pop("instruction", None)
+        result.pop("observations", None)
     if details:
         result["log"] = (
             tail(folder / "jobs" / folder.name / "job.log") + "\n" + tail(folder / "console.log")

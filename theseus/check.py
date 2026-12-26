@@ -1,6 +1,7 @@
 """This file is copied to /tests. It runs inside the task's Docker sandbox."""
 
 import json
+import re
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -37,6 +38,18 @@ def matches(actual, expected, rule):
     if actual is None:
         return False
     try:
+        if rule == "contains":
+            return expected.strip().casefold() in actual.casefold()
+        if rule == "keywords":
+            return all(
+                k.strip().casefold() in actual.casefold()
+                for k in expected.splitlines()
+                if k.strip()
+            )
+        if rule == "set":
+            return {k.strip() for k in expected.splitlines() if k.strip()} == {
+                k.strip() for k in actual.splitlines() if k.strip()
+            }
         if rule == "json":
             return same(strict_json(actual), strict_json(expected))
         if rule == "number":
@@ -53,7 +66,12 @@ if __name__ == "__main__":
     actual = None
     if answer.is_file() and not answer.is_symlink() and answer.stat().st_size <= 65536:
         actual = answer.read_text(errors="replace")
-    ok = matches(actual, spec["expected"], spec["rule"])
+    clean = (
+        re.sub(r"\[ref:[A-Za-z0-9_.-]+\]", "", actual).strip()
+        if actual and spec.get("evidence")
+        else actual
+    )
+    ok = matches(clean, spec["expected"], spec["rule"])
     log = Path("/logs/verifier")
     log.mkdir(parents=True, exist_ok=True)
     result = dict(spec, actual=actual, passed=ok)

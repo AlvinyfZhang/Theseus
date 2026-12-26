@@ -10,8 +10,9 @@ from importlib.metadata import version
 from pathlib import Path
 
 from .engine import locate, trials
-from .runtime import image_id, prepare
-from .tasks import HOME, ROOT, read, save
+from .lab_runtime import apply_runtime, prepare_runtime, queue_path
+from .runtime import image_id
+from .tasks import ROOT, read, save
 
 
 def work(job):
@@ -27,7 +28,7 @@ def work(job):
         return (folder / "stop").exists()
 
     try:
-        with (HOME / "queue.lock").open("a") as lock:
+        with queue_path(folder, spec).open("a") as lock:
             while not stop():
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -38,7 +39,7 @@ def work(job):
                 change("cancelled", ended=time.time())
                 return
             change("preparing", started=time.time())
-            env = prepare()
+            env = prepare_runtime(folder, spec)
             if stop():
                 change("cancelled", ended=time.time())
                 return
@@ -73,7 +74,14 @@ def work(job):
                 "--delete",
                 "-y",
             ]
-            change("running", harbor=version("harbor"), image=image_id(env))
+            apply_runtime(folder, spec, env, args)
+            change(
+                "running",
+                harbor=version("harbor"),
+                image=image_id(env)
+                if spec.get("runtime_info", {}).get("backend", "docker") == "docker"
+                else "",
+            )
             proc = subprocess.Popen(args, cwd=ROOT, env=env, start_new_session=True)
             while proc.poll() is None:
                 if stop():

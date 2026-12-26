@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/Library/Frameworks/Python.framework/Versions/3.12/bin:$PATH"
 if [[ ! -x .venv/bin/harbor || ! -e .venv/.synced || uv.lock -nt .venv/.synced ]]; then
-  uv sync --locked --python 3.12
+  uv sync --locked --python 3.12 --extra cloud
   touch .venv/.synced
 fi
 if [[ "${1:-}" == serve && ( ! -f web/dist/index.html || -n "$(find web/src web/package-lock.json web/index.html -newer web/dist/index.html -print -quit 2>/dev/null)" ) ]]; then

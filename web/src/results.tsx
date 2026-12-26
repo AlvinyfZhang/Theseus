@@ -105,7 +105,7 @@ export function TrialModal({
     [error, setError] = useState('')
   const [review, setReview] = useState<Review>(
     r.reviews[t.id] || {
-      label: t.status === 'error' ? '环境问题' : '答案错误',
+      label: t.status === 'pass' ? '正例' : t.status === 'error' ? '环境问题' : '答案错误',
       note: '',
       resolved: false,
     },
@@ -175,6 +175,42 @@ export function TrialModal({
             </div>
           </div>
         )}
+        {d?.observation && (
+          <details open={!!task.documents && Object.keys(task.documents).length > 0}>
+            <summary>
+              单次观测 · {d.observation.meta.source}　{d.observation.meta.model}
+            </summary>
+            <div className="phase">
+              {[
+                ['latency', '总延迟 ms'],
+                ['ttft', '首 token ms'],
+                ['tps', 'token/s'],
+                ['tokens', 'token 总数'],
+                ['length', '字符'],
+                ['refs', '引用数'],
+                ['recall', '资料召回 %'],
+                ['citation_recall', '引用召回 %'],
+              ].map(([key, name]) => (
+                <div key={key}>
+                  {name}
+                  <b>{num(d.observation!.values[key])}</b>
+                </div>
+              ))}
+            </div>
+            {task.documents && Object.keys(task.documents).length > 0 && (
+              <pre>
+                {'参考编号 ' +
+                  task.relevant?.join(', ') +
+                  '\n检索返回 ' +
+                  (d.observation.meta.retrieved?.join(', ') || '—') +
+                  '\n回答引用 ' +
+                  (d.observation.meta.citations?.join(', ') || '—') +
+                  '\n' +
+                  JSON.stringify(task.documents, null, 2)}
+              </pre>
+            )}
+          </details>
+        )}
         {t.input != null && (
           <div className="note">
             输入 {t.input.toLocaleString()} tokens（含缓存 {t.cache?.toLocaleString() || 0}） · 输出{' '}
@@ -212,6 +248,27 @@ export function TrialModal({
             <small>任务校验值 {d.checksum}</small>
           </details>
         )}
+        <label>
+          事实核验 · 用于统计人工核定幻觉率
+          <Picker
+            label="事实核验"
+            value={review.grounding || 'unknown'}
+            set={(grounding) => setReview({ ...review, grounding })}
+            options={{
+              unknown: '未核验或不适用',
+              supported: '有可核对的依据',
+              unsupported: '含无依据陈述',
+            }}
+          />
+        </label>
+        {t.status === 'pass' && (
+          <textarea
+            rows={2}
+            placeholder="记录证据与来源"
+            value={review.note}
+            onChange={(e) => setReview({ ...review, note: e.target.value })}
+          />
+        )}
         {t.status !== 'pass' && (
           <>
             <h3>失败标注</h3>
@@ -240,17 +297,21 @@ export function TrialModal({
           </>
         )}
       </div>
-      <div className="foot end">
+      <div className="foot end wrap">
+        <a className="btn" href={'#feedback?job=' + r.id + '&trial=' + t.id} onClick={close}>
+          转入验收
+        </a>
+        <a className="btn" href={'#lab/replay?job=' + r.id + '&trial=' + t.id} onClick={close}>
+          沙箱回放
+        </a>
         <Button onClick={() => retest([t.task])}>
           <RotateCcw />
           单题复测
         </Button>
-        {t.status !== 'pass' && (
-          <Button kind="primary" onClick={save}>
-            <Check />
-            保存标注
-          </Button>
-        )}
+        <Button kind="primary" onClick={save}>
+          <Check />
+          保存标注
+        </Button>
       </div>
     </Modal>
   )
@@ -322,6 +383,7 @@ export function RunPage({
           </Button>
         ) : (
           <>
+            <Button onClick={() => goto('ability/' + r.id)}>能力指标</Button>
             <Button onClick={() => goto('compare/' + r.id)}>
               <GitCompareArrows />
               对比
@@ -344,6 +406,16 @@ export function RunPage({
         <div className="actions wrap">
           <Badge status={r.status} />
           <Agent name={r.provider} />
+          {r.runtime_info && (
+            <small>
+              {r.runtime_info.name} · {r.runtime_info.backend}
+            </small>
+          )}
+          {r.group && (
+            <a href={'#matrix/' + r.group} className="text-link">
+              同组横评
+            </a>
+          )}
           {r.model && <span>{r.model}</span>}
           <small>
             {r.tasks.length} 题 × {r.samples} 次 · 并发 {r.parallel}

@@ -11,7 +11,8 @@ from harbor.agents.base import BaseAgent
 from harbor.agents.capabilities import AgentCapabilities
 from harbor.models.trajectories.trajectory import Trajectory
 
-from .tasks import OUTPUT, read
+from .streaming import Timing, codex_stream, compatible
+from .tasks import OUTPUT, read, save
 
 
 def stamp():
@@ -24,7 +25,9 @@ def cli_command(provider, model):
             "claude",
             "-p",
             "--output-format",
-            "json",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
             "--tools",
             "",
             "--strict-mcp-config",
@@ -65,7 +68,9 @@ def parse_cli(provider, raw):
         result = json.loads(raw)
         if result.get("is_error"):
             raise RuntimeError("Claude Code 请求失败，请检查 CC Switch 的供应商和可用额度")
-        u = result.get("usage", {})
+        u = result.get("usage") or {}
+        if "input_tokens" not in u or "output_tokens" not in u:
+            return result["result"], None
         cache = u.get("cache_read_input_tokens", 0)
         return result["result"], (
             u.get("input_tokens", 0) + cache + u.get("cache_creation_input_tokens", 0),
@@ -86,6 +91,8 @@ def parse_cli(provider, raw):
             usage = event.get("usage") or {}
     if response is None or usage is None:
         raise RuntimeError("Codex 未返回完整答案，请检查登录状态和额度")
+    if "input_tokens" not in usage or "output_tokens" not in usage:
+        return response, None
     return response, (
         usage.get("input_tokens", 0),
         usage.get("output_tokens", 0),
@@ -93,7 +100,31 @@ def parse_cli(provider, raw):
     )
 
 
-async def ask_cli(provider, model, prompt):
+async def stream_claude(proc, prompt, timing):
+    proc.stdin.write(prompt.encode())
+    await proc.stdin.drain()
+    proc.stdin.close()
+    result = None
+    async for line in proc.stdout:
+        try:
+            frame = json.loads(line)
+        except ValueError:
+            continue
+        if frame.get("type") == "stream_event":
+            delta = frame.get("event", {}).get("delta") or {}
+            if delta.get("type") == "text_delta":
+                timing.delta(delta.get("text"))
+        if frame.get("type") == "system":
+            timing.model = frame.get("model") or timing.model
+        if frame.get("type") == "result":
+            result = frame
+    if await proc.wait() or not result:
+        raise ValueError("Claude Code 未完整返回，请检查供应商配置")
+    timing.cost = result.get("total_cost_usd")
+    return parse_cli("claude", json.dumps(result))
+
+
+async def ask_cli(provider, model, prompt, timing=None):
     with tempfile.TemporaryDirectory(prefix="theseus-") as cwd:
         env = {
             k: v
@@ -119,9 +150,14 @@ async def ask_cli(provider, model, prompt):
             env=env,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL if provider == "claude" else asyncio.subprocess.PIPE,
+            limit=4194304,
         )
         try:
+            if provider == "claude":
+                return await asyncio.wait_for(
+                    stream_claude(proc, prompt, timing or Timing()), timeout=165
+                )
             out, err = await asyncio.wait_for(proc.communicate(prompt.encode()), timeout=165)
         finally:
             if proc.returncode is None:
@@ -146,7 +182,7 @@ class WorkbenchAgent(BaseAgent):
         return "theseus-" + os.getenv("THESEUS_PROVIDER", "codex")
 
     def version(self):
-        return "0.1.0"
+        return "0.2.0"
 
     async def setup(self, environment):
         pass
@@ -176,7 +212,11 @@ class WorkbenchAgent(BaseAgent):
                 step["observation"] = dict(results=[dict(source_call_id=ref, content=observation)])
             steps.append(step)
             trace = Trajectory(
-                agent=dict(name=self.name(), version=self.version(), model_name=model or None),
+                agent=dict(
+                    name=self.name(),
+                    version=self.version(),
+                    model_name=(calls[-1].get("model") if calls else None) or model or None,
+                ),
                 session_id=self.session_id,
                 steps=steps,
                 final_metrics=dict(
@@ -190,12 +230,42 @@ class WorkbenchAgent(BaseAgent):
                 trace.model_dump_json(exclude_none=True, indent=2)
             )
 
+        calls = []
+        spec = read(Path(os.environ.get("THESEUS_ANSWERS", "not-set")).parent / "manifest.json", {})
+
         async def ask(prompt):
+            if spec.get("instruction"):
+                prompt = spec["instruction"] + "\n\n" + prompt
+            timing = Timing()
             if provider == "chatgpt":
                 from .plan import infer
 
-                return await infer(os.environ["THESEUS_ACCOUNT"], model, prompt)
-            return await ask_cli(provider, model, prompt)
+                reply, usage = await infer(os.environ["THESEUS_ACCOUNT"], model, prompt, timing)
+            elif provider in ("codex-stream", "switch-codex"):
+                reply, usage = await codex_stream(
+                    prompt, model, timing, configured=provider == "switch-codex"
+                )
+            elif provider == "classifier":
+                from .quality import classify, model_data
+
+                question = next(t["prompt"] for t in spec["cases"] if t["id"] == task)
+                reply, usage = classify(model_data(model), question), None
+                timing.model = model
+            elif provider == "compatible":
+                reply, usage = await compatible(prompt, model, timing)
+            else:
+                reply, usage = await ask_cli(provider, model, prompt, timing)
+            calls.append(timing.finish(usage))
+            save(self.logs_dir / "telemetry.json", dict(calls=calls))
+            return reply, usage
+
+        if os.getenv("THESEUS_RUNTIME"):
+            from .lab_runtime import execute_runtime
+
+            if await execute_runtime(
+                self, environment, instruction, ask, record, steps, managed, provider
+            ):
+                return
 
         if managed:
             if provider == "submit":

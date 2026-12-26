@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .check import matches
+from .evidence import evidence_prompt
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = Path(os.getenv("THESEUS_HOME", ROOT / ".theseus")).expanduser().resolve()
@@ -42,10 +44,22 @@ class Case(BaseModel):
     category: str = Field(default="自定义", min_length=1, max_length=24)
     prompt: str = Field(min_length=1, max_length=32000)
     expected: str = Field(min_length=1, max_length=32000)
-    rule: Literal["exact", "json", "number"] = "exact"
+    rule: Literal["exact", "json", "number", "contains", "keywords", "set"] = "exact"
+    documents: dict[str, str] = Field(default_factory=dict, max_length=200)
+    relevant: list[str] = Field(default_factory=list, max_length=200)
+    top_k: int = Field(default=3, ge=1, le=50)
 
     @model_validator(mode="after")
     def valid_expected(self):
+        if any(
+            not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", key) or not val or len(val) > 15000
+            for key, val in self.documents.items()
+        ):
+            raise ValueError("资料编号仅限字母、数字、点号、下划线和短横线，每份资料限 15000 字")
+        if not set(self.relevant).issubset(self.documents) or len(set(self.relevant)) != len(
+            self.relevant
+        ):
+            raise ValueError("相关资料必须为不重复的资料编号")
         if not matches(self.expected, self.expected, self.rule):
             raise ValueError("标准答案与判分格式不匹配")
         return self
@@ -53,7 +67,7 @@ class Case(BaseModel):
     def materialize(self, path):
         for name in ["environment", "tests", "solution"]:
             (path / name).mkdir(parents=True, exist_ok=True)
-        (path / "instruction.md").write_text(self.prompt + OUTPUT)
+        (path / "instruction.md").write_text(evidence_prompt(self) + OUTPUT)
         (path / "task.toml").write_text(f'''schema_version = "1.4"
 
 [metadata]
@@ -72,7 +86,10 @@ memory_mb = 512
             "services:\n  main:\n    network_mode: none\n    cap_drop: [NET_RAW]\n"
         )
         (path / "environment/Dockerfile").write_text(f"FROM {IMAGE}\n")
-        save(path / "tests/spec.json", dict(expected=self.expected, rule=self.rule))
+        save(
+            path / "tests/spec.json",
+            dict(expected=self.expected, rule=self.rule, evidence=bool(self.documents)),
+        )
         shutil.copyfile(ROOT / "theseus/check.py", path / "tests/check.py")
         (path / "tests/test.sh").write_text("#!/bin/bash\nset -eu\npython -I /tests/check.py\n")
         (path / "solution/answer.txt").write_text(self.expected)
@@ -120,12 +137,20 @@ def catalog():
                     continue
             except (OSError, ValueError, AttributeError):
                 continue
+            info_path = directory / "theseus-retrieval.json"
+            evidence = read(info_path, {}) if not info_path.is_symlink() else {}
             table[name] = dict(
+                **{
+                    k: evidence[k]
+                    for k in ("documents", "relevant", "top_k", "retrieved")
+                    if isinstance(evidence, dict) and k in evidence
+                },
                 id=name,
                 title=str(meta.get("title") or name),
                 prompt=prompt,
                 category=str(meta.get("category") or "Harbor"),
                 rule="native",
+                text_answer=prompt.rstrip().endswith(OUTPUT),
                 source="builtin" if base.parent == ROOT / "examples" else "native",
             )
     return table
@@ -156,5 +181,5 @@ def freeze(task, dest):
             src, dest, ignore=shutil.ignore_patterns(".git", ".env*", "__pycache__", ".DS_Store")
         )
     else:
-        Case.model_validate({k: task[k] for k in Case.model_fields}).materialize(dest)
+        Case.model_validate({k: task[k] for k in Case.model_fields if k in task}).materialize(dest)
     return dict(task, version=digest(dest))

@@ -15,10 +15,17 @@ import {
 import { Account, api, goto, message, providers, rules, Rule, Task, Start, usage } from './types'
 import { Button, Empty, External, Find, Modal, PageTitle, Picker, Warning } from './ui'
 
+import { RuntimeSelect } from './lab'
 const advice: Record<string, string> = {
   oracle: '运行题目自带的参考解，检查环境和判分器，不调用模型。',
   nop: '不执行任何操作，验证空结果能否被判为失败。不调用模型。',
   submit: '提供每道题的答案，由沙箱内的判分器评分。不调用模型，仅支持文本题。',
+  classifier:
+    '使用在流程与质检中训练过的分类器。在模型名称处填写已通过验收的版本编号，仅适用于文本分类题。',
+  'codex-stream':
+    '使用官方 Codex App Server，以本机 ChatGPT 套餐实时采集首段文本延迟和 token。默认使用账号推荐模型。',
+  compatible:
+    '通过服务端环境变量 THESEUS_API_BASE 与 THESEUS_API_KEY 接入兼容 Chat Completions 的流式模型。需要填写模型名称。',
   codex: '使用本机 Codex 的 ChatGPT 登录，忽略用户供应商配置。将消耗套餐额度。',
   'switch-codex': '读取本机 Codex CLI 的当前配置。请先在 CC Switch 确认供应商，可能产生 API 费用。',
   claude: '通过本机 Claude Code 当前配置运行，计费方式由 CC Switch 中的供应商决定。',
@@ -63,7 +70,10 @@ export function RunForm({
   const [ids, setIds] = useState(preset.ids || base?.tasks || [tasks[0]?.id].filter(Boolean))
   const [provider, setProvider] = useState(preset.provider || base?.provider || 'oracle')
   const [name, setName] = useState(base ? base.name.slice(0, 82) + ' · 复测' : '')
-  const [model, setModel] = useState(base?.model || '')
+  const [runtime, setRuntime] = useState(preset.runtime ?? base?.runtime ?? '')
+  const [instruction, setInstruction] = useState(base?.instruction || '')
+  const [obs, setObs] = useState(base?.observations || ({} as Record<string, unknown>))
+  const [model, setModel] = useState(preset.model || base?.model || '')
   const [samples, setSamples] = useState(base?.samples || 1),
     [parallel, setParallel] = useState(base?.parallel || 2)
   const [answers, setAnswers] = useState<Record<string, string>>(base?.answers || {})
@@ -79,7 +89,7 @@ export function RunForm({
     (t.id + t.title + t.category).toLowerCase().includes(query.toLowerCase()),
   )
   const selected = table.filter((t) => ids.includes(t.id))
-  const native = selected.some((t) => t.rule === 'native'),
+  const native = selected.some((t) => t.rule === 'native' && !t.text_answer),
     plan = provider === 'chatgpt'
   const offline = ['oracle', 'nop', 'submit'].includes(provider)
   const all = list.length > 0 && list.every((t) => ids.includes(t.id))
@@ -112,6 +122,14 @@ export function RunForm({
         name: name.trim() || placeholder,
         tasks: ids,
         provider,
+        runtime,
+        instruction: offline ? '' : instruction,
+        agent_label: base?.provider === provider ? base?.agent_label || '' : '',
+        price: base?.provider === provider && base?.model === model ? base.price : null,
+        observations:
+          provider === 'submit'
+            ? Object.fromEntries(Object.entries(obs).filter(([id]) => ids.includes(id)))
+            : {},
         samples,
         parallel,
         answers:
@@ -136,10 +154,19 @@ export function RunForm({
         !data ||
         Array.isArray(data) ||
         typeof data !== 'object' ||
-        ids.some((id) => typeof data[id] !== 'string')
+        ids.some((id) => typeof data[id] !== 'string' && typeof data[id]?.answer !== 'string')
       )
         throw Error('文件需包含每个选中任务的编号和字符串答案')
-      setAnswers(data)
+      setAnswers(
+        Object.fromEntries(
+          ids.map((id) => [id, typeof data[id] === 'string' ? data[id] : data[id].answer]),
+        ),
+      )
+      setObs(
+        Object.fromEntries(
+          ids.filter((id) => data[id]?.observation).map((id) => [id, data[id].observation]),
+        ),
+      )
       setError('')
     } catch (e) {
       setError(message(e))
@@ -204,6 +231,18 @@ export function RunForm({
               />
             </label>
           )}
+          <RuntimeSelect value={runtime} set={setRuntime} />
+          {!offline && (
+            <details>
+              <summary>Agent 附加指令</summary>
+              <textarea
+                value={instruction}
+                onChange={(e) => setInstruction(e.target.value)}
+                rows={3}
+                maxLength={5000}
+              />
+            </details>
+          )}
           <div className="split">
             <label>
               每题次数
@@ -227,7 +266,7 @@ export function RunForm({
             </label>
           </div>
           {!!base && <small>沿用 #{base.id.slice(0, 6)} 的任务快照。CLI 使用本机当前登录与配置。</small>}
-          {!offline && (
+          {!offline && provider !== 'classifier' && (
             <small>
               题面将发送给所选服务。
               {native
@@ -287,7 +326,10 @@ export function RunForm({
                 <input type="file" accept=".json" onChange={(e) => importAnswers(e.target.files?.[0])} />
               </label>
             </div>
-            <small>文件格式为 JSON 对象，键为任务编号，值为答案字符串。</small>
+            <small>
+              以任务编号为键。值可为答案字符串，或包含 answer 和 observation
+              的观测对象。编辑回答会清除该题的导入观测。
+            </small>
             {selected.map((t) => (
               <label key={t.id}>
                 {t.title} · {t.id}
@@ -295,7 +337,12 @@ export function RunForm({
                 <textarea
                   rows={2}
                   value={answers[t.id] || ''}
-                  onChange={(e) => setAnswers({ ...answers, [t.id]: e.target.value })}
+                  onChange={(e) => {
+                    setAnswers({ ...answers, [t.id]: e.target.value })
+                    setObs((old) =>
+                      Object.fromEntries(Object.entries(old).filter(([id]) => id !== t.id)),
+                    )
+                  }}
                 />
               </label>
             ))}
@@ -352,11 +399,23 @@ function TaskEditor({
 }) {
   const batch = source === 'batch'
   const [form, set] = useState<Task>(batch ? blank : source)
+  const [docs, setDocs] = useState(JSON.stringify(form.documents || {}, null, 2))
+  const [gold, setGold] = useState(form.relevant?.join(',') || '')
+  const [topK, setTopK] = useState(form.top_k || 3)
+  const [scorers, setScorers] = useState<
+    { name: string; rule: Rule; expected: string; version: number }[]
+  >([])
+  const [scorerName, setScorerName] = useState('')
+  useEffect(() => {
+    api<typeof scorers>('scorers')
+      .then(setScorers)
+      .catch((e) => setError(message(e)))
+  }, [])
   const [text, setText] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
   const editing = !batch && source.source === 'custom'
-  const bind = (key: keyof Task) => ({
+  const bind = (key: 'title' | 'id' | 'category' | 'prompt' | 'expected') => ({
     value: form[key] || '',
     onChange: (e: { target: { value: string } }) => set({ ...form, [key]: e.target.value }),
   })
@@ -373,7 +432,22 @@ function TaskEditor({
               .map((s) => JSON.parse(s))
       else {
         const { id, title, category, rule, prompt, expected } = form
-        items = [{ id, title, category, rule, prompt, expected }]
+        items = [
+          {
+            id,
+            title,
+            category,
+            rule,
+            prompt,
+            expected,
+            documents: JSON.parse(docs || '{}'),
+            relevant: gold
+              .split(/[,，]/)
+              .map((x) => x.trim())
+              .filter(Boolean),
+            top_k: topK,
+          },
+        ]
       }
       await api('tasks?edit=' + editing, items)
       refresh()
@@ -389,8 +463,7 @@ function TaskEditor({
         {batch ? (
           <>
             <div className="note">
-              支持 JSON 数组或 JSONL，每行一个对象，最多 100 道。rule 可填 exact、number 或
-              json。导入前会校验全部任务。
+              支持 JSON 数组或 JSONL，每批最多 100 题。失败集原始记录可从「反馈与验收」导入。
             </div>
             <div className="between">
               <label className="btn upload">
@@ -440,14 +513,84 @@ function TaskEditor({
                 label="判分方式"
                 value={form.rule}
                 set={(r) => set({ ...form, rule: r as Rule })}
-                options={{ exact: rules.exact, json: rules.json, number: rules.number }}
+                options={Object.fromEntries(Object.entries(rules).filter(([k]) => k !== 'native'))}
               />
             </label>
             <label>
               标准答案
               <textarea rows={3} {...bind('expected')} placeholder="该内容不会出现在模型题面中" />
             </label>
-            <small>文本忽略首尾空白，JSON 忽略对象键顺序但保留数组顺序，数值按十进制精确比较。</small>
+            <small>文本忽略首尾空白，JSON 忽略键顺序。关键词与集合按行分隔。</small>
+            <details>
+              <summary>复用评分器 · {scorers.length} 个版本</summary>
+              <div className="stack">
+                <Picker
+                  label="套用评分器"
+                  value=""
+                  set={(i) => {
+                    if (i !== '') {
+                      const s = scorers[+i]
+                      set({ ...form, rule: s.rule, expected: s.expected })
+                    }
+                  }}
+                  options={{
+                    '': '选择已保存的评分规则',
+                    ...Object.fromEntries(scorers.map((s, i) => [i, s.name + ' · v' + s.version])),
+                  }}
+                />
+                <input
+                  value={scorerName}
+                  onChange={(e) => setScorerName(e.target.value)}
+                  placeholder="评分器名称，同名将保存新版本"
+                />
+                <Button
+                  disabled={!scorerName || !form.expected}
+                  onClick={async () => {
+                    try {
+                      setScorers(
+                        await api('scorers', {
+                          name: scorerName,
+                          rule: form.rule,
+                          expected: form.expected,
+                        }),
+                      )
+                      setScorerName('')
+                      setError('')
+                    } catch (e) {
+                      setError(message(e))
+                    }
+                  }}
+                >
+                  保存当前规则及答案为模板
+                </Button>
+              </div>
+            </details>
+            <details open={!!form.documents && Object.keys(form.documents).length > 0}>
+              <summary>检索与引用评测（可选）</summary>
+              <div className="stack">
+                <label>
+                  资料库 JSON，键为资料编号
+                  <textarea rows={5} value={docs} onChange={(e) => setDocs(e.target.value)} />
+                </label>
+                <label>
+                  应召回的编号，逗号分隔
+                  <input value={gold} onChange={(e) => setGold(e.target.value)} />
+                </label>
+                <label>
+                  最多检索几份资料
+                  <input
+                    type="number"
+                    min="1"
+                    max="50"
+                    value={topK}
+                    onChange={(e) => setTopK(+e.target.value)}
+                  />
+                </label>
+                <small>
+                  按题面做 BM25 检索。系统提示模型使用 [ref:编号] 引用资料，评分前剥离引用标记。
+                </small>
+              </div>
+            </details>
           </>
         )}
         <Warning error={error} />
@@ -581,6 +724,13 @@ export function Library({
               题面
             </b>
             <pre>{view.prompt}</pre>
+            {view.documents && Object.keys(view.documents).length > 0 && (
+              <details>
+                <summary>候选资料与标注 · Top {view.top_k}</summary>
+                <pre>{JSON.stringify(view.documents, null, 2)}</pre>
+                <small>相关编号 {view.relevant?.join(', ')}</small>
+              </details>
+            )}
             {view.rule !== 'native' ? (
               <>
                 <b>标准答案</b>

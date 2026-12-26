@@ -13,10 +13,16 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import engine, plan, runtime
+from . import analysis_api, bench, engine, importers, lab, plan, quality, runtime
 from .tasks import ROOT, Case, catalog, digest, import_cases, read, save
 
-app = FastAPI(title="Theseus", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(
+    lifespan=quality.lifespan,
+    title="Theseus",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 mutex = threading.Lock()
 
 
@@ -146,11 +152,21 @@ def stop(job: str):
 
 @app.get("/api/runs/{job}/trials/{trial}")
 def detail(job: str, trial: str):
-    return engine.trial_detail(job, trial)
+    payload = engine.trial_detail(job, trial)
+    payload["observation"] = next(
+        (
+            row
+            for row in analysis_api.analyze(analysis_api.Analysis(ids=[job]))["reports"][0]["rows"]
+            if row["id"] == trial
+        ),
+        None,
+    )
+    return payload
 
 
 class Review(BaseModel):
-    label: Literal["答案错误", "格式错误", "环境问题", "题目问题", "评分问题", "其他"]
+    grounding: Literal["unknown", "supported", "unsupported"] = "unknown"
+    label: Literal["正例", "答案错误", "格式错误", "环境问题", "题目问题", "评分问题", "其他"]
     note: str = Field(max_length=3000, default="")
     resolved: bool = False
 
@@ -158,8 +174,8 @@ class Review(BaseModel):
 @app.post("/api/runs/{job}/trials/{trial}/review")
 def review(job: str, trial: str, item: Review):
     folder = engine.locate(job)
-    if not any(t["id"] == trial and t["status"] != "pass" for t in engine.trials(folder)):
-        raise ValueError("无此失败试验")
+    if not any(t["id"] == trial for t in engine.trials(folder)):
+        raise ValueError("无此试验")
     with mutex:
         data = read(folder / "reviews.json", {})
         data[trial] = item.model_dump()
@@ -235,6 +251,7 @@ def export(job: str, kind: Literal["json", "csv", "jsonl"]):
                 "label",
                 "note",
                 "resolved",
+                "grounding",
             ]
         )
         for t in row["trials"]:
@@ -258,6 +275,7 @@ def export(job: str, kind: Literal["json", "csv", "jsonl"]):
                         review.get("label"),
                         review.get("note"),
                         review.get("resolved"),
+                        review.get("grounding"),
                     ]
                 ]
             )
@@ -269,4 +287,9 @@ def export(job: str, kind: Literal["json", "csv", "jsonl"]):
     )
 
 
+app.include_router(analysis_api.router)
+app.include_router(bench.router)
+app.include_router(lab.router)
+app.include_router(quality.router)
+app.include_router(importers.router)
 app.mount("/", StaticFiles(directory=ROOT / "web/dist", html=True, check_dir=False), name="app")
