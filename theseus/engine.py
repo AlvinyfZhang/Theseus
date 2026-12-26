@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import plan
+from . import direct, plan
 from .measurement import Observation, Price
 from .runtime import output
 from .tasks import HOME, ID, ROOT, catalog, digest, freeze, read, save
@@ -33,7 +33,16 @@ PROVIDERS = (
     "compatible",
     "classifier",
     "service",
+    "ollama",
 )
+
+
+class Inference(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    num_ctx: int = Field(default=4096, ge=512, le=131072)
+    num_predict: int = Field(default=512, ge=1, le=32768)
+    temperature: float = Field(default=0, ge=0, le=2)
+    seed: int = Field(default=42, ge=0, le=2147483647)
 
 
 class Request(BaseModel):
@@ -52,6 +61,7 @@ class Request(BaseModel):
         "compatible",
         "classifier",
         "service",
+        "ollama",
     ] = "oracle"
     samples: int = Field(default=1, ge=1, le=10)
     parallel: int = Field(default=2, ge=1, le=8)
@@ -59,6 +69,10 @@ class Request(BaseModel):
     answers: dict[str, Annotated[str, Field(max_length=32000)]] = Field(default_factory=dict)
     runtime: str = Field(default="", pattern=r"^([a-z][a-z0-9-]{0,47})?$")
     branch: str = Field(default="", pattern=r"^([0-9a-f]{32})?$")
+    mode: Literal["agent", "direct", "fixed"] = "agent"
+    raw: bool = False
+    inference: Inference = Field(default_factory=Inference)
+    connection: str = Field(default="", pattern=r"^([a-zA-Z0-9_.-]{1,64})?$")
     group: str = Field(default="", pattern=r"^([0-9a-f]{12})?$")
     agent_label: str = Field(default="", max_length=64)
     instruction: str = Field(default="", max_length=5000)
@@ -98,8 +112,7 @@ def validate(spec):
 
         if not model_data(spec.model)["passed"]:
             raise ValueError("请使用通过留出验证的模型编号")
-    if spec.provider == "compatible" and (not spec.model or not os.getenv("THESEUS_API_BASE")):
-        raise ValueError("请设置模型 ID 并使用 THESEUS_API_BASE 启动服务")
+    direct.validate(spec)
     if spec.provider in ("codex", "codex-stream") and "using ChatGPT" not in output(
         ["codex", "login", "status"]
     ):
@@ -134,6 +147,8 @@ def enqueue(spec, *, candidates=None, defer=False):
             if key not in table:
                 raise ValueError(f"找不到任务 {key}")
             item = table[key]
+            if spec.mode == "direct" and not direct.eligible(item):
+                raise ValueError(f"{key} 需要工具、检索或专用环境，不适用于基座直测")
             if (
                 spec.provider in ("submit", "classifier", "service")
                 and item["rule"] == "native"
@@ -157,6 +172,10 @@ def enqueue(spec, *, candidates=None, defer=False):
         manifest = dict(
             id=job, created=time.time(), cases=cases, **spec.model_dump(exclude={"answers"})
         )
+        if spec.provider == "ollama":
+            manifest["model_digest"] = next(
+                (x["digest"] for x in direct.local_models() if x["name"] == spec.model), ""
+            )
         from .lab_runtime import freeze_runtime
 
         freeze_runtime(folder, manifest, previous)
@@ -172,6 +191,11 @@ def enqueue(spec, *, candidates=None, defer=False):
 
 def start_prepared(job):
     folder = RUNS / job
+    batch = read(folder / "batch.json")
+    if batch:
+        from .dispatch import launch
+
+        return launch(batch["group"], batch["ids"], batch["concurrency"])
     with (folder / "console.log").open("ab") as log:
         p = subprocess.Popen(
             [sys.executable, "-m", "theseus.worker", job],
@@ -311,6 +335,24 @@ def summary(folder, details=False):
         "reviews": read(folder / "reviews.json", {}),
     }
     result.pop("account", None)
+    result.setdefault("mode", "agent")
+    result["live"] = []
+    if live:
+        finished = {t["id"] for t in items}
+        for f in (folder / "jobs" / folder.name).glob("*/agent/live.json"):
+            if f.parent.parent.name not in finished:
+                state = read(f, {})
+                result["live"].append(
+                    dict(
+                        trial=f.parent.parent.name,
+                        phase=state.get("phase"),
+                        at=state.get("at"),
+                        characters=state.get("characters", 0),
+                        first=state.get("first"),
+                        started=state.get("started"),
+                    )
+                )
+    result["group_size"] = manifest.get("group_size", 1)
     if not details:
         result.pop("instruction", None)
         result.pop("observations", None)
@@ -330,11 +372,13 @@ def summary(folder, details=False):
 
 
 def history():
-    return sorted(
-        [summary(p.parent) for p in RUNS.glob("*/manifest.json")],
-        key=lambda x: x["created"],
-        reverse=True,
-    )
+    result = []
+    for p in RUNS.glob("*/manifest.json"):
+        try:
+            result.append(summary(p.parent))
+        except FileNotFoundError:
+            continue
+    return sorted(result, key=lambda x: x["created"], reverse=True)
 
 
 def trial_detail(job, trial):

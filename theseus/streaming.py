@@ -10,20 +10,47 @@ import httpx
 
 
 class Timing:
-    def __init__(self):
+    def __init__(self, live=None):
+        self.live = live
+        self.wall = time.time()
+        self.characters = 0
+        self.written = 0
         self.started = time.perf_counter()
         self.first = None
         self.last = None
         self.model = None
         self.cost = None
+        self.persist("request")
+
+    def persist(self, phase):
+        if not self.live:
+            return
+        from .tasks import save
+
+        self.written = time.monotonic()
+        save(
+            self.live,
+            dict(
+                phase=phase,
+                at=time.time(),
+                started=self.wall,
+                first=self.first,
+                characters=self.characters,
+            ),
+        )
 
     def delta(self, text):
         if text and text.strip():
             self.last = (time.perf_counter() - self.started) * 1000
+            self.characters += len(text)
             if self.first is None:
                 self.first = self.last
+                self.persist("stream")
+            elif time.monotonic() - self.written > 0.4:
+                self.persist("stream")
 
     def finish(self, usage):
+        self.persist("verify")
         return dict(
             first_token_ms=self.first,
             last_text_ms=self.last,
@@ -123,7 +150,7 @@ async def codex_stream(prompt, model, timing, configured=False):
             async with asyncio.timeout(165):
                 await call(
                     "initialize",
-                    dict(clientInfo=dict(name="theseus", title="Theseus", version="0.2.0")),
+                    dict(clientInfo=dict(name="theseus", title="Theseus", version="0.3.0")),
                     1,
                 )
                 await send("initialized", {})
@@ -190,9 +217,10 @@ async def codex_stream(prompt, model, timing, configured=False):
                     await proc.wait()
 
 
-async def compatible(prompt, model, timing):
+async def compatible(prompt, model, timing, credentials=None):
     """The operator chooses the endpoint when launching the service. No credentials in jobs."""
-    base = os.getenv("THESEUS_API_BASE", "").rstrip("/")
+    base, key = credentials or (os.getenv("THESEUS_API_BASE", ""), os.getenv("THESEUS_API_KEY", ""))
+    base = base.rstrip("/")
     url = httpx.URL(base)
     if not url.host or (
         url.scheme != "https"
@@ -200,9 +228,11 @@ async def compatible(prompt, model, timing):
     ):
         raise ValueError("请设置 THESEUS_API_BASE 为 HTTPS 或本机 HTTP 的 /v1 地址")
     headers = {}
-    if key := os.getenv("THESEUS_API_KEY"):
+    if key:
         headers["Authorization"] = "Bearer " + key
-    async with httpx.AsyncClient(timeout=150) as client:
+    async with httpx.AsyncClient(
+        timeout=150, trust_env=url.host not in ("127.0.0.1", "localhost", "::1")
+    ) as client:
         async with client.stream(
             "POST",
             base + "/chat/completions",

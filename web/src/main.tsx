@@ -4,6 +4,8 @@ import {
   ArrowUpRight,
   ChartNoAxesColumn,
   ClipboardCheck,
+  Cpu,
+  GitBranch,
   Users,
   Boxes,
   ListChecks,
@@ -30,6 +32,7 @@ import { Button, Empty, External, Modal, PageTitle, Warning } from './ui'
 import { Compare, Failures, History as RunList, RunPage } from './results'
 import { Overview } from './overview'
 import { RunForm, Library } from './tasks'
+import { ModelModal } from './modelTest'
 import { MatrixModal, MetricsPage } from './metrics'
 import { QualityPage } from './quality'
 import { BenchPage } from './bench'
@@ -39,9 +42,11 @@ import './styles.css'
 
 const links = [
   { page: 'overview', label: '评测总览', Icon: LayoutDashboard },
+  { page: 'runs', label: '运行记录', Icon: History },
   { page: 'ability', label: '单 Agent 能力', Icon: ChartNoAxesColumn },
   { page: 'matrix', label: '多 Agent 横评', Icon: Users },
-  { page: 'runs', label: '运行记录', Icon: History },
+  { page: 'models', label: '基座直测', Icon: Cpu },
+  { page: 'fixed', label: '固定 Agent 换模型', Icon: GitBranch },
   { page: 'compare', label: '逐题对比', Icon: GitCompareArrows },
   { page: 'tasks', label: '任务库', Icon: Database },
   { page: 'bench', label: 'Benchmark 中心', Icon: Boxes },
@@ -207,6 +212,21 @@ function Settings({
           )}
         </div>
       </section>
+      <section className="card padded stack">
+        <h2>模型直测入口</h2>
+        <p>
+          基座直测支持本机 Ollama、已授权的 ChatGPT 直连和兼容 API。可在数据目录 models.json
+          登记多个服务。
+        </p>
+        <div className="actions wrap">
+          <a href="#models" className="btn">
+            基座直测
+          </a>
+          <a href="#fixed" className="btn">
+            固定 Agent 换模型
+          </a>
+        </div>
+      </section>
       <section className="card">
         <div className="card-head wrap">
           <h2>运行环境</h2>
@@ -244,14 +264,20 @@ function Guide() {
     <>
       <PageTitle title="使用指南" sub="Theseus · 本地 Agent 评测工作台" />
       <div className="card padded prose">
+        <h2>先选评测对象</h2>
+        <p>
+          基座直测仅提交原始题面，不启动 Agent、工具或检索。固定 Agent
+          换模型只替换模型，固定运行方案、题面、指令和工具配置。评测不同工具系统或外部服务时使用 Agent
+          横评。选定目标数量不受界面限制。批次并发数限制同时运行的目标，每组内另设题目并发。
+        </p>
         <h2>单 Agent 能力与多 Agent 横评</h2>
         <p>
           在「单 Agent 能力」中选一次运行，可打开加权分并调整每项指标的目标和权重。新建测试后选择 Codex
           流式与两道检索问答，可实际采集首段文本、引用和检索数据。
         </p>
         <p>
-          在「多 Agent 横评」配置 2 到 12 组，或选已有运行。默认对齐任务编号和版本，支持导出独立
-          HTML、CSV 和 JSON。没有整体排名。未报告费用的套餐调用仅显示用量，可另填单价估算。
+          在「多 Agent 横评」配置任意多组，或选已有运行。默认对齐任务编号和版本，支持导出独立 HTML、CSV
+          和 JSON。没有整体排名。未报告费用的套餐调用仅显示用量，可另填单价估算。
         </p>
         <h2>从第一道题开始</h2>
         <ol>
@@ -377,7 +403,7 @@ function App() {
     }
   }, [])
   useEffect(() => {
-    const timer = setInterval(refresh, runs.some(active) ? 2200 : 15000)
+    const timer = setInterval(refresh, runs.some(active) ? 1100 : 10000)
     return () => clearInterval(timer)
   }, [runs])
   useEffect(() => {
@@ -427,15 +453,23 @@ function App() {
         </a>
         <nav>
           <div className="overline">工作空间</div>
-          {nav(0, 5)}
+          {nav(0, 2)}
+        </nav>
+        <nav>
+          <div className="overline">Agent 评测</div>
+          {nav(2, 4)}
+        </nav>
+        <nav>
+          <div className="overline">模型评测</div>
+          {nav(4, 6)}
         </nav>
         <nav>
           <div className="overline">任务与数据</div>
-          {nav(5, 11)}
+          {nav(6, 13)}
         </nav>
         <nav>
           <div className="overline">配置与支持</div>
-          {nav(11, links.length)}
+          {nav(13, links.length)}
         </nav>
         <div className="side-bottom">
           <div className="engine">
@@ -506,8 +540,15 @@ function App() {
             )
           ) : page === 'tasks' ? (
             <Library tasks={tasks} start={setPreset} refresh={loadTasks} />
-          ) : page === 'ability' || page === 'matrix' ? (
-            <MetricsPage key={hash} {...common} id={id} accounts={accounts} multi={page === 'matrix'} />
+          ) : ['ability', 'matrix', 'models', 'fixed'].includes(page) ? (
+            <MetricsPage
+              key={hash}
+              {...common}
+              id={id}
+              accounts={accounts}
+              multi={page !== 'ability'}
+              mode={page === 'models' ? 'direct' : page === 'fixed' ? 'fixed' : 'agent'}
+            />
           ) : page === 'bench' || page === 'feedback' ? (
             <BenchPage key={hash} {...common} />
           ) : page === 'importers' || page === 'slides' ? (
@@ -529,7 +570,16 @@ function App() {
           )}
         </main>
       </div>
-      {preset?.multi ? (
+      {preset?.base?.mode && preset.base.mode !== 'agent' ? (
+        <ModelModal
+          mode={preset.base.mode}
+          tasks={tasks}
+          preset={preset}
+          accounts={accounts}
+          close={() => setPreset(undefined)}
+          refresh={refresh}
+        />
+      ) : preset?.multi ? (
         <MatrixModal
           preset={preset}
           tasks={tasks}

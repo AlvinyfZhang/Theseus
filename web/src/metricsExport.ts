@@ -20,7 +20,7 @@ type Sheet = {
     rows: { meta: { model: string; price: string; source: string } }[]
   }[]
 }
-export function printable(d: Sheet, colors: string[], scope: string, category: string) {
+export function printable(d: Sheet, colors: string[], scope: string, category: string, mode = 'agent') {
   const hdr = d.reports
     .map((r, n) => '<th><i style="background:' + colors[n] + '"></i>' + esc(r.agent) + '</th>')
     .join('')
@@ -83,7 +83,13 @@ export function printable(d: Sheet, colors: string[], scope: string, category: s
     .join('')
   return (
     '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Theseus · 指标清单</title><style>body{margin:3vw auto;padding:0 2vw;max-width:1300px;color:#23273e;font:14px/1.55 system-ui,sans-serif}p,small{font-size:12px;color:#67728d;margin:4px 0}h1{font-size:25px}i{display:inline-block;width:10px;height:10px;border-radius:10px;margin-right:6px}table{text-align:left;border-collapse:collapse;width:100%}th{position:sticky;top:0;background:#f7f8fc}td,th{min-width:140px;max-width:330px;overflow-wrap:anywhere;padding:12px 16px;border-bottom:1px solid #e3e7ef}td:first-child{min-width:220px}td div{height:5px;background:#eff1f8;margin-top:6px}span{display:block;height:100%}section{overflow:auto;max-height:79vh}header{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}article{border:1px solid #e5e8f0;border-radius:9px;padding:12px;font-size:12px;overflow-wrap:anywhere}article b{font-size:14px}strong{font-size:16px}@media print{section{overflow:visible;max-height:none}th{position:static}tr{break-inside:avoid}*{print-color-adjust:exact}}</style><body><h1>Theseus · ' +
-    (d.reports.length > 1 ? '多 Agent 横向对比' : '单 Agent 原始指标') +
+    (mode === 'direct'
+      ? '基座模型直测'
+      : mode === 'fixed'
+        ? '固定 Agent 模型对照'
+        : d.reports.length > 1
+          ? '多 Agent 横向对比'
+          : '单 Agent 原始指标') +
     '</h1><p>' +
     esc(new Date().toLocaleString('zh-CN')) +
     '　' +

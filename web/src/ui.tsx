@@ -210,7 +210,7 @@ export function RunsTable({ data, recent = false }: { data: Run[]; recent?: bool
           <thead>
             <tr>
               <th>评测名称</th>
-              <th>Agent</th>
+              <th>执行入口</th>
               <th>状态</th>
               <th>试验数</th>
               <th>通过率</th>
@@ -229,6 +229,15 @@ export function RunsTable({ data, recent = false }: { data: Run[]; recent?: bool
                 </td>
                 <td>
                   <Agent name={r.provider} />
+                  <small className="block">
+                    {r.mode === 'direct'
+                      ? r.raw
+                        ? 'Raw 补全'
+                        : '基座直测'
+                      : r.mode === 'fixed'
+                        ? '固定 Agent'
+                        : 'Agent 评测'}
+                  </small>
                 </td>
                 <td>
                   <Badge status={r.status} />

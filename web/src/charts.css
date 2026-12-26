@@ -1,0 +1,403 @@
+.modeChooser {
+  display: flex;
+  gap: 4px;
+  align-self: flex-start;
+  border-radius: 11px;
+  padding: 4px;
+  background: #e9ebf5;
+}
+.modeChooser a {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+  padding: 9px 20px;
+  font-size: 13px;
+  font-weight: 560;
+  color: #626d89;
+}
+.modeChooser a.on {
+  color: #343bcf;
+  background: white;
+  box-shadow: 0 1px 4px #252c580e;
+}
+.modelHint {
+  display: flex;
+  gap: 12px;
+  background: #eff4ff;
+  padding: 14px 16px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.modelHint svg {
+  color: var(--purple);
+  width: 19px;
+  height: 19px;
+}
+.modelHint p {
+  margin-top: 3px;
+  color: #536184;
+}
+.modelChoices,
+.modelOptions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 184px;
+  overflow: auto;
+}
+.modelChoices button,
+.modelChips button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: #fff;
+  color: #47546d;
+  min-height: 42px;
+  padding: 11px 14px;
+  border-radius: 9px;
+  border: 1px solid #dfe3ec;
+  text-align: left;
+  font-size: 13px;
+}
+.modelChoices button:hover,
+.modelChoices .picked {
+  border-color: #9396f6;
+  background: #f4f4ff;
+  color: #373cbe;
+}
+.modelChoices span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.modelOptions {
+  grid-template-columns: repeat(4, 1fr);
+}
+.modelChips {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.modelChips button {
+  padding: 6px 10px;
+  min-height: 31px;
+  overflow-wrap: anywhere;
+}
+.ticks .card-head {
+  padding-bottom: 9px;
+  min-height: 54px;
+}
+.ticks h2,
+.twinCharts h2,
+.heatWrap ~ h2,
+.measurePage h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ticks h2 svg,
+.twinCharts h2 svg,
+.measurePage h2 svg {
+  color: #5054dc;
+  width: 18px;
+  height: 18px;
+}
+.timelineBody {
+  padding: 6px 22px 19px;
+}
+.totalTrack,
+.sumbar {
+  height: 9px;
+  display: flex;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #e9edf6;
+}
+.totalTrack span,
+.sumbar i {
+  height: 100%;
+  transition: width 0.4s;
+}
+.chartLegend {
+  display: flex;
+  gap: 17px;
+  align-items: center;
+  margin: 10px 0 15px;
+  flex-wrap: wrap;
+}
+.chartLegend small {
+  white-space: nowrap;
+}
+.chartLegend b {
+  margin-left: auto;
+  font-size: 13px;
+  color: #57627a;
+}
+.chartLegend i,
+.timeLine i,
+.heatTable i {
+  display: inline-block;
+  border-radius: 20px;
+  height: 8px;
+  width: 8px;
+  margin-right: 6px;
+  flex: none;
+}
+.chartScroll,
+.vizList {
+  max-height: 290px;
+  overflow: auto;
+}
+.timeRows {
+  min-width: 530px;
+}
+.timeLine {
+  display: grid;
+  grid-template-columns: minmax(120px, 22%) 1fr 102px 67px;
+  gap: 5px 14px;
+  align-items: center;
+  font-size: 12px;
+  padding: 6px 0;
+}
+.timeLine > a,
+.vizRow > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.timeLine > a:hover {
+  color: var(--purple);
+}
+.range {
+  position: relative;
+  height: 12px;
+  border-radius: 6px;
+  background: repeating-linear-gradient(90deg, #e8ecf4 0 1px, transparent 1px 25%), #f7f8fb;
+  overflow: hidden;
+}
+.range span {
+  position: absolute;
+  height: 100%;
+  background: #d6dbe6;
+}
+.range .moving {
+  background-image: repeating-linear-gradient(125deg, transparent 0 6px, #ffffff49 6px 10px);
+  background-size: 30px 100%;
+  animation: moveBar 0.9s linear infinite;
+}
+@keyframes moveBar {
+  to {
+    background-position: 30px 0;
+  }
+}
+.liveDetail {
+  grid-column: 2/-1;
+  color: var(--purple);
+  font-size: 12px;
+}
+.timeLine .badge {
+  justify-self: end;
+}
+.timeLine.ruler {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 3px 0;
+}
+.timeLine.ruler small {
+  font-size: 10px;
+}
+.progressNow {
+  font-size: 12px;
+  color: #4346c5;
+  background: var(--soft);
+  border-radius: 7px;
+  padding: 5px 10px;
+}
+.twinCharts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.vizList {
+  padding: 4px 22px 14px;
+}
+.vizRow {
+  display: grid;
+  grid-template-columns: minmax(100px, 31%) 1fr 82px;
+  gap: 12px;
+  align-items: center;
+  min-height: 36px;
+  font-size: 12px;
+}
+.vizRow b,
+.vizRow > small:last-child {
+  text-align: right;
+}
+.stripDots {
+  position: relative;
+  height: 28px;
+  background: linear-gradient(transparent 49%, #e3e6ef 49%, #e3e6ef 55%, transparent 55%);
+}
+.stripDots i {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  box-shadow: 0 0 0 1px white;
+}
+.sumbar {
+  height: 12px;
+  border-radius: 4px;
+}
+.sumbar i:first-child {
+  background: #565ce9;
+}
+.sumbar i:nth-child(2) {
+  background: #28b69c;
+}
+.vizList .chartLegend {
+  margin-bottom: 1px;
+}
+.heatTable td {
+  height: 40px;
+  padding-block: 4px;
+}
+.heatTable th:not(:first-child),
+.heatTable td:not(:first-child) {
+  min-width: 139px;
+  text-align: center;
+}
+.heatTable th {
+  font-size: 12px;
+}
+.heatTable :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: #fff;
+}
+.heatTable a {
+  border-radius: 5px;
+  padding: 8px;
+  display: block;
+}
+.heatTable a:hover {
+  outline: 1px solid #5458ec;
+}
+.runKind {
+  display: inline-flex;
+  background: #f3f5fa;
+  padding: 3px 7px;
+  border-radius: 5px;
+}
+.twinCharts .picker {
+  max-width: 200px;
+}
+@media (min-width: 901px) {
+  .shell aside .nav-link {
+    height: 34px;
+    margin-block: 1px;
+  }
+  .shell aside .brand {
+    padding-block: 16px;
+  }
+  .shell aside nav {
+    padding-bottom: 10px;
+  }
+  .shell aside nav + nav {
+    padding-top: 11px;
+  }
+  .shell aside .overline {
+    padding-bottom: 5px;
+  }
+}
+@media (max-width: 1180px) {
+  .twinCharts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .twinCharts .card-head {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 680px) {
+  .modelOptions,
+  .modelChoices {
+    grid-template-columns: 1fr 1fr;
+  }
+  .timeRows {
+    min-width: 0;
+  }
+  .timeLine {
+    grid-template-columns: 1fr 95px 62px;
+    gap: 5px;
+  }
+  .range {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  .liveDetail {
+    grid-column: 1/-1;
+  }
+  .ruler > span {
+    display: none;
+  }
+  .ruler div {
+    grid-column: 1/-1;
+  }
+  .vizRow {
+    grid-template-columns: 82px 1fr 64px;
+    gap: 7px;
+  }
+  .chartLegend {
+    gap: 8px;
+  }
+  .twinCharts .picker {
+    max-width: 148px;
+  }
+  .heatTable td:first-child,
+  .heatTable th:first-child {
+    max-width: 116px;
+  }
+  .modelChoices {
+    grid-template-columns: 1fr;
+  }
+  .modeChooser a {
+    padding-inline: 14px;
+  }
+}
+.timeLine.ruler > div {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+}
+.modelBanner {
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 10px;
+  padding: 13px 17px;
+  color: #58647b;
+}
+.modelBanner summary {
+  font-size: 13px;
+}
+@media (max-height: 900px) and (min-width: 901px) {
+  .shell:not(.compact) aside .nav-link {
+    height: 30px;
+    margin: 0;
+  }
+  .shell aside nav {
+    padding-bottom: 6px;
+  }
+  .shell aside nav + nav {
+    padding-top: 8px;
+  }
+  .shell aside .brand {
+    padding-block: 14px;
+  }
+  .shell aside .overline {
+    font-size: 10px;
+    padding-bottom: 3px;
+  }
+}

@@ -169,8 +169,10 @@ function Breakdown({ data }: { data: Run[] }) {
 export function Overview({ runs, start }: { runs: Run[]; start: () => void }) {
   const [range, setRange] = useState('7'),
     [who, setWho] = useState('all')
+  const [mode, setMode] = useState('all')
   const data = runs.filter(
     (r) =>
+      (mode === 'all' || mode === (r.mode || 'agent')) &&
       (who === 'all' || who === r.provider) &&
       (range === 'all' || Date.now() / 1000 - r.created <= Number(range) * 86400),
   )
@@ -208,10 +210,16 @@ export function Overview({ runs, start }: { runs: Run[]; start: () => void }) {
     <>
       <PageTitle title="评测总览">
         <Picker
+          label="评测模式"
+          value={mode}
+          set={setMode}
+          options={{ all: '全部场景', agent: 'Agent 评测', direct: '基座直测', fixed: '固定 Agent' }}
+        />
+        <Picker
           label="选择 Agent"
           value={who}
           set={setWho}
-          options={{ all: '全部 Agent', ...providers }}
+          options={{ all: '全部入口', ...providers }}
           icon={<Filter />}
         />
         <Picker

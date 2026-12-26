@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import engine, tasks
+from . import direct, engine, tasks
 from .measurement import DEFINITIONS, Price, aggregate, measurement
 
 router = APIRouter(prefix="/api")
@@ -34,8 +34,10 @@ class AgentSpec(Contract):
         "compatible",
         "classifier",
         "service",
+        "ollama",
     ]
     model: str = Field(default="", pattern=r"^([a-zA-Z0-9][a-zA-Z0-9.:_/@+-]{0,99})?$")
+    connection: str = Field(default="", pattern=r"^([a-zA-Z0-9_.-]{1,64})?$")
     instruction: str = Field(default="", max_length=5000)
     runtime: str = Field(default="", pattern=r"^([a-z][a-z0-9-]{0,47})?$")
     price: Price | None = None
@@ -58,9 +60,26 @@ def register(a: AgentSpec):
         return rows
 
 
+@router.get("/model-catalog")
+def model_catalog():
+    import os
+
+    return dict(
+        ollama=direct.local_models(),
+        connections=list(direct.connections()),
+        default_api=bool(os.environ.get("THESEUS_API_BASE")),
+        max_targets=int(os.getenv("THESEUS_MAX_TARGETS", "0")),
+    )
+
+
 class Matrix(Contract):
+    mode: Literal["agent", "direct", "fixed"] = "agent"
+    concurrency: int = Field(default=3, ge=0)
+    raw: bool = False
+    inference: engine.Inference = Field(default_factory=engine.Inference)
+
     name: str = Field(min_length=1, max_length=30)
-    agents: list[AgentSpec] = Field(min_length=1, max_length=12)
+    agents: list[AgentSpec] = Field(min_length=1)
     tasks: list[Annotated[str, Field(pattern=TaskID)]] = Field(min_length=1, max_length=100)
     samples: int = Field(default=1, ge=1, le=10)
     parallel: int = Field(default=2, ge=1, le=8)
@@ -71,6 +90,13 @@ class Matrix(Contract):
 def matrix(data: Matrix):
     if len({a.label for a in data.agents}) != len(data.agents):
         raise ValueError("同一组内的 Agent 必须有不同名称")
+    if data.mode == "fixed":
+        if len({(a.provider, a.instruction, a.runtime, a.account) for a in data.agents}) != 1:
+            raise ValueError("固定 Agent 对照必须使用同一控制器、指令、账号与运行方案")
+    if data.mode != "agent" and len(
+        {(a.provider, a.model, a.connection) for a in data.agents}
+    ) != len(data.agents):
+        raise ValueError("同一模型和端点不能重复比较，请用每题次数做重复采样")
     group = uuid.uuid4().hex[:12]
     requests = []
     for a in data.agents:
@@ -78,6 +104,9 @@ def matrix(data: Matrix):
             name=f"{data.name} · {a.label}",
             tasks=data.tasks,
             group=group,
+            mode=data.mode,
+            raw=data.raw,
+            inference=data.inference,
             agent_label=a.label,
             samples=data.samples,
             parallel=data.parallel,
@@ -95,22 +124,30 @@ def matrix(data: Matrix):
         for job in ids:
             shutil.rmtree(engine.RUNS / job, ignore_errors=True)
         raise
-    for i, job in enumerate(ids):
-        try:
-            engine.start_prepared(job)
-        except OSError as exc:
-            for pending in ids[i:]:
-                tasks.save(
-                    engine.RUNS / pending / "state.json", dict(status="error", message="派发失败")
-                )
-            raise ValueError(f"已启动 {i} 组，其余作业未启动，请查看运行记录") from exc
-    return dict(group=group, ids=ids)
+    try:
+        if data.mode == "fixed":
+            archives = [tasks.read(engine.RUNS / job / "manifest.json") for job in ids]
+            signatures = {r.get("runtime_info", {}).get("digest") for r in archives}
+            if len(signatures) > 1:
+                raise ValueError("运行方案在创建时发生变化，请重试")
+        tasks.save(
+            engine.RUNS / ids[0] / "batch.json",
+            dict(ids=ids, group=group, concurrency=data.concurrency),
+        )
+        limit = engine.start_prepared(ids[0])
+    except Exception as e:
+        for job in ids:
+            tasks.save(
+                engine.RUNS / job / "state.json", dict(status="error", message="整组调度未能启动")
+            )
+        raise ValueError("分组启动失败，请检查执行参数与系统资源") from e
+    return dict(group=group, ids=ids, concurrency=limit)
 
 
 class Analysis(Contract):
-    ids: list[Job] = Field(min_length=1, max_length=12)
+    ids: list[Job] = Field(min_length=1)
     scope: Literal["common", "all"] = "common"
-    prices: dict[Job, Price | None] = Field(default_factory=dict, max_length=12)
+    prices: dict[Job, Price | None] = Field(default_factory=dict)
     category: str = Field(default="", max_length=100)
 
 
@@ -155,6 +192,11 @@ def analyze(data: Analysis):
                 id=folder.name,
                 name=spec["name"],
                 provider=spec["provider"],
+                mode=spec.get("mode", "agent"),
+                raw=spec.get("raw", False),
+                connection=spec.get("connection", ""),
+                inference=spec.get("inference"),
+                model_digest=spec.get("model_digest", ""),
                 model=spec["model"],
                 agent=spec.get("agent_label") or spec["name"],
                 status=info["status"],

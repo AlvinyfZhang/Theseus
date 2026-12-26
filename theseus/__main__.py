@@ -22,6 +22,9 @@ def main():
     run = sub.add_parser("run")
     run.add_argument("tasks", nargs="+", help="task ids, or all")
     run.add_argument("--agent", choices=engine.PROVIDERS, default="oracle")
+    run.add_argument("--mode", choices=("agent", "direct", "fixed"), default="agent")
+    run.add_argument("--raw", action="store_true")
+    run.add_argument("--connection", default="")
     run.add_argument("--name", default="CLI 评测")
     run.add_argument("--model", default="")
     run.add_argument("--account", default="")
@@ -107,6 +110,9 @@ def main():
             job = engine.enqueue(
                 engine.Request(
                     name=args.name,
+                    mode=args.mode,
+                    raw=args.raw,
+                    connection=args.connection,
                     provider=args.agent,
                     tasks=tasks,
                     samples=args.k,

@@ -2,7 +2,9 @@
 
 ## 工作流
 
-Theseus 把可复现的任务、明确的评分依据和失败后的修正作为本地评测的核心。前端使用 React 和 TypeScript，后端使用 FastAPI。执行层固定为 Harbor 0.31.0，插件继承 Harbor BaseAgent。每次运行由独立的本地工作进程调用真实的 `harbor run`，再从每个 Trial 的结果文件读取分数。
+v0.3 的模型直测直接提交题面，在客户端收集流式事件并独立判分。以下 Harbor 流程用于 Agent 实验。详见[模型与并行实验](models.md)。
+
+Theseus 把可复现的任务、明确的评分依据和失败后的修正作为本地评测的核心。前端使用 React 和 TypeScript，后端使用 FastAPI。Agent 执行层固定为 Harbor 0.31.0，插件继承 Harbor BaseAgent。Agent 运行由独立的本地工作进程调用真实的 `harbor run`，再从每个 Trial 的结果文件读取分数。
 
 | 环节 | 输入与处理 | 可核对的证据 |
 | --- | --- | --- |

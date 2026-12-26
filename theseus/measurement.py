@@ -215,7 +215,12 @@ def measurement(path, trial, case, spec, prices=None):
             ttft=calls[0].get("first_token_ms"),
             calls=len(calls),
         )
-        meta.update(source="客户端实测", model=calls[0].get("model") or meta["model"])
+        meta.update(
+            source="无 Agent 直测" if spec.get("mode") == "direct" else "客户端实测",
+            model=calls[0].get("model") or meta["model"],
+            finish=(calls[-1].get("server") or {}).get("done_reason"),
+            prompt_digest=calls[0].get("prompt_sha256"),
+        )
     elif manual:
         v.update(latency=override.get("latency_ms"), ttft=override.get("first_token_ms"))
         if v["latency"] is not None or v["ttft"] is not None:
@@ -231,6 +236,8 @@ def measurement(path, trial, case, spec, prices=None):
         )
     if calls and any(c.get("usage") is None for c in calls):
         v.update(input=None, output=None, cache=None)
+    if spec.get("provider") == "ollama":
+        v["cache"] = None
     if v["input"] is not None and v["output"] is not None:
         v["tokens"] = v["input"] + v["output"]
     cost = override.get("cost_usd") if manual else trial.get("cost")

@@ -14,6 +14,8 @@ import {
 } from 'lucide-react'
 import { api, Run, Task, Start, Account, providers, message, goto } from './types'
 import { Button, Modal, PageTitle, Picker, Warning, Empty, Find, Badge } from './ui'
+import { ProcessChart, VisualResults, paint } from './charts'
+import { ModelModal } from './modelTest'
 import { RuntimeSelect } from './lab'
 import { printable } from './metricsExport'
 import './metrics.css'
@@ -73,21 +75,8 @@ type Props = {
   refresh: () => void
   accounts: Account[]
   multi: boolean
+  mode?: 'agent' | 'direct' | 'fixed'
 }
-const palette = [
-  '#5155e8',
-  '#069d86',
-  '#eb9734',
-  '#e65480',
-  '#3594d4',
-  '#8254ad',
-  '#7d9727',
-  '#be7040',
-  '#537792',
-  '#ce64cf',
-  '#20755e',
-  '#7e6088',
-]
 const templates: Config[] = [
   {
     label: 'Codex 简明',
@@ -327,6 +316,7 @@ export function MatrixModal({
   const [name, setName] = useState(multi ? 'Agent 横评' : '能力测试'),
     [samples, setSamples] = useState(1),
     [parallel, setParallel] = useState(2)
+  const [concurrency, setConcurrency] = useState(3)
   const [q, setQ] = useState('')
   const filtered = table.filter((t) =>
     (t.title + t.id + t.category).toLowerCase().includes(q.toLowerCase()),
@@ -357,6 +347,8 @@ export function MatrixModal({
         name,
         samples,
         parallel,
+        concurrency,
+        mode: 'agent',
         source: base?.id || '',
       })
       await refresh()
@@ -387,7 +379,7 @@ export function MatrixModal({
             />
           </label>
           <label>
-            并发数
+            组内题目并发
             <input
               type="number"
               min={1}
@@ -397,6 +389,21 @@ export function MatrixModal({
             />
           </label>
         </div>
+        {multi && (
+          <div className="between wrap">
+            <label className="inline">
+              并行 Agent 数
+              <input
+                style={{ width: 88 }}
+                type="number"
+                min={0}
+                value={concurrency}
+                onChange={(e) => setConcurrency(+e.target.value)}
+              />
+            </label>
+            <small>0 表示全部，超出并发的 Agent 会排队。</small>
+          </div>
+        )}
         <div className="between wrap">
           <b>共用任务快照 · 已选 {ids.length} 题</b>
           <Find value={q} set={setQ} />
@@ -422,7 +429,6 @@ export function MatrixModal({
           <b>评测配置 · {agents.length} 组</b>
           {multi && (
             <Button
-              disabled={agents.length >= 12}
               onClick={() =>
                 setAgents([
                   ...agents,
@@ -440,7 +446,7 @@ export function MatrixModal({
             <div className="agentConfig stack" key={i}>
               <div className="between">
                 <b className="with-icon">
-                  <i style={{ background: palette[i] }} />
+                  <i style={{ background: paint(i) }} />
                   {a.label}
                 </b>
                 {multi && agents.length > 2 && (
@@ -701,7 +707,7 @@ function Checklist({ data, multi }: { data: Analysis; multi: boolean }) {
               {reports.map((r, i) => (
                 <th key={r.id}>
                   <a title={r.name} href={'#runs/' + r.id}>
-                    <i style={{ background: palette[i] }} />
+                    <i style={{ background: paint(i) }} />
                     {r.agent} <ArrowUpRight />
                   </a>
                 </th>
@@ -741,7 +747,7 @@ function Checklist({ data, multi }: { data: Analysis; multi: boolean }) {
                                   <span
                                     style={{
                                       width: Math.min(100, (Math.abs(value) / max) * 100) + '%',
-                                      background: palette[i],
+                                      background: paint(i),
                                     }}
                                   />
                                 </div>
@@ -844,7 +850,25 @@ function Samples({ data }: { data: Analysis }) {
   )
 }
 
-export function MetricsPage({ runs, id, tasks, refresh, accounts, multi }: Props) {
+export function MetricsPage({
+  runs: history,
+  id,
+  tasks,
+  refresh,
+  accounts,
+  multi,
+  mode = 'agent',
+}: Props) {
+  const model = mode !== 'agent'
+  const runs = history.filter((r) => (r.mode || 'agent') === mode)
+  const title =
+    mode === 'direct'
+      ? '基座直测'
+      : mode === 'fixed'
+        ? '固定 Agent 换模型'
+        : multi
+          ? '多 Agent 横评'
+          : '单 Agent 能力'
   const [modal, setModal] = useState(false)
   const [data, setData] = useState<Analysis>()
   const [err, setErr] = useState('')
@@ -859,10 +883,12 @@ export function MetricsPage({ runs, id, tasks, refresh, accounts, multi }: Props
   const [ids, setIds] = useState<string[]>(() => {
     const group = multi && id ? runs.filter((r) => r.group === id) : []
     if (group.length) return group.reverse().map((r) => r.id)
+    if (model && id && runs.some((r) => r.id === id)) return [id]
     const focus = runs.find((r) => r.id === id) || runs[0]
     if (!focus) return []
     if (!multi) return [focus.id]
     const paired = focus.group ? runs.filter((r) => r.group === focus.group) : []
+    if (model) return paired.length ? paired.reverse().map((r) => r.id) : [focus.id]
     if (paired.length > 1) return paired.reverse().map((r) => r.id)
     const overlap = (b: Run) =>
       b.cases.filter((c) => focus.cases.some((x) => x.id === c.id && x.version === c.version)).length
@@ -909,9 +935,10 @@ export function MetricsPage({ runs, id, tasks, refresh, accounts, multi }: Props
       ok = false
     }
   }, [rev, idsKey, cat, scope, prices])
-  const enabled = multi ? ids.length >= 2 : !!ids.length
+  const enabled = multi && !model ? ids.length >= 2 : !!ids.length
   const ready = data && idsKey === data.reports.map((r) => r.id).join(',')
   const reports = data?.reports || []
+  const selectedRuns = ids.map((key) => runs.find((r) => r.id === key)).filter((r): r is Run => !!r)
   function pick(key: string) {
     setIds(ids.includes(key) ? ids.filter((k) => k !== key) : [...ids, key])
     setCat('')
@@ -919,11 +946,15 @@ export function MetricsPage({ runs, id, tasks, refresh, accounts, multi }: Props
   return (
     <div className="measurePage stack">
       <PageTitle
-        title={multi ? '多 Agent 横评' : '单 Agent 能力'}
+        title={title}
         sub={
-          multi
-            ? '并排查看各项实测值。条形仅表示数值大小，按行比较。'
-            : '查看一次运行的质量、速度、用量与成本。可按使用场景自定权重。'
+          mode === 'direct'
+            ? '仅提交原始题面。禁用 Agent、检索、工具、记忆与追加指令。'
+            : mode === 'fixed'
+              ? '用同一控制器、指令、任务快照与运行方案，观察更换模型后的变化。'
+              : multi
+                ? '并排查看各项实测值。条形仅表示数值大小，按行比较。'
+                : '查看一次运行的质量、速度、用量与成本。可按使用场景自定权重。'
         }
       >
         {ready && enabled && (
@@ -932,7 +963,13 @@ export function MetricsPage({ runs, id, tasks, refresh, accounts, multi }: Props
               onClick={() =>
                 download(
                   'Theseus-指标清单.html',
-                  printable(data!, palette, scope, cat),
+                  printable(
+                    data!,
+                    reports.map((_, i) => paint(i)),
+                    scope,
+                    cat,
+                    mode,
+                  ),
                   'text/html;charset=utf-8',
                 )
               }
@@ -965,16 +1002,62 @@ export function MetricsPage({ runs, id, tasks, refresh, accounts, multi }: Props
         )}
         <Button kind="primary" onClick={() => setModal(true)}>
           <Plus />
-          {multi ? '新建横评' : '新建能力测试'}
+          {model ? '新建模型评测' : multi ? '新建横评' : '新建能力测试'}
         </Button>
       </PageTitle>
+      {model && (
+        <div className="modeChooser">
+          <a className={mode === 'direct' ? 'on' : ''} href="#models">
+            基座直测
+          </a>
+          <a className={mode === 'fixed' ? 'on' : ''} href="#fixed">
+            固定 Agent
+          </a>
+        </div>
+      )}
       <section className="card padded stack">
         <div className="between wrap">
           {multi ? (
-            <Button onClick={() => setChoose(!choose)}>
-              <Users />
-              选择运行 · {ids.length} / 12 <ChevronDown />
-            </Button>
+            <div className="actions wrap">
+              <Button onClick={() => setChoose(!choose)}>
+                <Users />
+                选择运行 · {ids.length} <ChevronDown />
+              </Button>
+              <Picker
+                label="切换实验组"
+                value={
+                  selectedRuns[0]?.group &&
+                  selectedRuns.every((r) => r.group === selectedRuns[0].group) &&
+                  selectedRuns.length === runs.filter((r) => r.group === selectedRuns[0].group).length
+                    ? selectedRuns[0].group
+                    : ''
+                }
+                set={(g) => {
+                  if (g) {
+                    setIds(
+                      runs
+                        .filter((r) => r.group === g)
+                        .reverse()
+                        .map((r) => r.id),
+                    )
+                    setCat('')
+                  }
+                }}
+                options={{
+                  '': '切换实验组',
+                  ...Object.fromEntries(
+                    runs
+                      .filter((r) => r.group)
+                      .map((r) => [
+                        r.group!,
+                        r.name.split(' · ').slice(0, -1).join(' · ').slice(0, 18) +
+                          ' · ' +
+                          r.group!.slice(0, 5),
+                      ]),
+                  ),
+                }}
+              />
+            </div>
           ) : (
             <Picker
               label="单次运行"
@@ -1022,7 +1105,26 @@ export function MetricsPage({ runs, id, tasks, refresh, accounts, multi }: Props
         </div>
         {choose && multi && (
           <>
-            <Find value={q} set={setQ} hint="搜索评测、模型或 Agent" />
+            <div className="between wrap">
+              <Find value={q} set={setQ} hint="搜索评测、模型或 Agent" />
+              <button
+                className="text-link"
+                onClick={() =>
+                  setIds(
+                    runs
+                      .filter((r) =>
+                        (r.name + r.model + r.id + r.provider).toLowerCase().includes(q.toLowerCase()),
+                      )
+                      .map((r) => r.id),
+                  )
+                }
+              >
+                全选筛选结果
+              </button>
+              <button className="text-link" onClick={() => setIds([])}>
+                清空
+              </button>
+            </div>
             <div className="options matrixChoices">
               {runs
                 .filter((r) =>
@@ -1033,7 +1135,7 @@ export function MetricsPage({ runs, id, tasks, refresh, accounts, multi }: Props
                     <input
                       type="checkbox"
                       checked={ids.includes(r.id)}
-                      disabled={ids.length >= 12 && !ids.includes(r.id)}
+
                       onChange={() => pick(r.id)}
                     />
                     <span>
@@ -1053,13 +1155,18 @@ export function MetricsPage({ runs, id, tasks, refresh, accounts, multi }: Props
               <div className="lane" key={r.id}>
                 <div className="between">
                   <b>
-                    <i style={{ background: palette[i] }} />
+                    <i style={{ background: paint(i) }} />
                     {r.agent}
                   </b>
                   <Badge status={r.status} />
                 </div>
                 <small>
                   {providers[r.provider]} ·{' '}
+                  {selectedRuns[i]?.mode === 'direct'
+                    ? selectedRuns[i]?.raw
+                      ? 'Raw 补全 · '
+                      : '单次问答 · '
+                    : ''}{' '}
                   {[...new Set(r.rows.map((x) => x.meta.model).filter(Boolean))].join(', ') ||
                     r.model ||
                     '未指定模型'}{' '}
@@ -1105,9 +1212,59 @@ export function MetricsPage({ runs, id, tasks, refresh, accounts, multi }: Props
           </small>
         )}
       </section>
+      {model && selectedRuns.length > 0 && (
+        <details className="modelBanner">
+          <summary>核对本次实验条件</summary>
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>目标</th>
+                  <th>执行路径</th>
+                  <th>运行方案</th>
+                  <th>本机采样参数</th>
+                  <th>任务并发</th>
+                  <th>重复</th>
+                </tr>
+              </thead>
+              <tbody>
+                {selectedRuns.map((r) => (
+                  <tr key={r.id}>
+                    <td>{r.agent_label || r.name}</td>
+                    <td>{mode === 'fixed' ? '固定控制器' : r.raw ? 'Raw 无模板' : '单次模型问答'}</td>
+                    <td>{mode === 'fixed' ? r.runtime_info?.name || '默认' : '无 Agent'}</td>
+                    <td>
+                      {r.provider === 'ollama' && r.inference
+                        ? '温度 ' +
+                          r.inference.temperature +
+                          ' · 种子 ' +
+                          r.inference.seed +
+                          ' · 输出上限 ' +
+                          r.inference.num_predict
+                        : '供应方设置'}
+                    </td>
+                    <td>{r.parallel}</td>
+                    <td>{r.samples}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
+      {model && new Set(selectedRuns.map((r) => r.group)).size > 1 && (
+        <div className="warning">正在跨实验组查看。请核对输入模板、采样参数和控制器是否一致。</div>
+      )}
+      {enabled && selectedRuns.length > 0 && <ProcessChart runs={selectedRuns} refresh={refresh} />}
       <Warning error={err} />
       {!enabled || !data ? (
-        <Empty>{multi ? '请选择至少两次评测运行，或新建一次横评。' : '请先发起能力测试。'}</Empty>
+        <Empty>
+          {model
+            ? '选择已有模型实验，或新建一次模型评测。'
+            : multi
+              ? '请选择至少两次评测运行，或新建一次横评。'
+              : '请先发起能力测试。'}
+        </Empty>
       ) : !ready ? (
         <Empty>正在汇总原始观测…</Empty>
       ) : !data.shared && scope === 'common' ? (
@@ -1142,7 +1299,7 @@ export function MetricsPage({ runs, id, tasks, refresh, accounts, multi }: Props
                   </div>
                   {reports.map((r, i) => (
                     <div key={r.id}>
-                      <i style={{ background: palette[i] }} />
+                      <i style={{ background: paint(i) }} />
                       <strong>{formats(r.metrics[key].value, unit)}</strong>{' '}
                       <small>{unit !== '%' && unit}</small>
                     </div>
@@ -1151,22 +1308,35 @@ export function MetricsPage({ runs, id, tasks, refresh, accounts, multi }: Props
               )
             })}
           </div>
+          <VisualResults data={data} runs={selectedRuns} />
           <Checklist data={data} multi={multi} />
           <Samples data={data} />
           <small>
-            资料召回率针对检索系统。比较同一内置 BM25 的两个模型时，检索结果相同，引用与回答由各 Agent
-            决定。历史非流式记录没有首 token 数据。样本少时请增加重复次数。
+            {mode === 'direct'
+              ? '直测不经过检索和工具。客户端响应耗时含模型加载与服务排队。使用对话 API 时服务商可能应用自己的模板。'
+              : '同一内置 BM25 检索器不会因模型改变而更换检索结果。历史非流式记录没有首 token 数据。'}{' '}
+            样本较少时请增加重复次数。
           </small>
         </>
       )}
-      {modal && (
-        <MatrixModal
-          multi={multi}
+      {modal && model ? (
+        <ModelModal
+          mode={mode}
           tasks={tasks}
           accounts={accounts}
           close={() => setModal(false)}
           refresh={refresh}
         />
+      ) : (
+        modal && (
+          <MatrixModal
+            multi={multi}
+            tasks={tasks}
+            accounts={accounts}
+            close={() => setModal(false)}
+            refresh={refresh}
+          />
+        )
       )}
     </div>
   )

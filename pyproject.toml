@@ -1,6 +1,6 @@
 [project]
 name = "theseus-eval"
-version = "0.2.0"
+version = "0.3.0"
 description = "Local agent evaluation workbench built on Harbor"
 requires-python = ">=3.12,<3.14"
 dependencies = [

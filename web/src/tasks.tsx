@@ -17,6 +17,8 @@ import { Button, Empty, External, Find, Modal, PageTitle, Picker, Warning } from
 
 import { RuntimeSelect } from './lab'
 const advice: Record<string, string> = {
+  ollama:
+    '调用本机 Ollama 已安装的模型，经 Theseus Agent 执行。请填写完整模型 ID。要移除 Agent，请改用「基座直测」。',
   oracle: '运行题目自带的参考解，检查环境和判分器，不调用模型。',
   nop: '不执行任何操作，验证空结果能否被判为失败。不调用模型。',
   submit: '提供每道题的答案，由沙箱内的判分器评分。不调用模型，仅支持文本题。',
@@ -225,7 +227,11 @@ export function RunForm({
             ))}
           {!offline && !plan && (
             <label>
-              {provider === 'service' ? '外部 Agent 服务编号' : '模型名称（可选）'}
+              {provider === 'service'
+                ? '外部 Agent 服务编号'
+                : ['ollama', 'compatible', 'classifier'].includes(provider)
+                  ? '模型 ID（必填）'
+                  : '模型名称（可选）'}
               <input
                 placeholder={
                   provider === 'service' ? '填写 endpoints.json 中的编号' : '留空使用 CLI 默认值'

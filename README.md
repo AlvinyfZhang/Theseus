@@ -1,6 +1,6 @@
 # Theseus
 
-基于 [Harbor](https://github.com/harbor-framework/harbor) 的本地 Agent 评测工作台。可在同一组任务上比较模型、提示词和运行方案，分析回答质量、检索引用、首段延迟和成本。支持从业务反馈生成任务，通过评审后发布到本机版本库。
+Theseus v0.3 基于 [Harbor](https://github.com/harbor-framework/harbor) 的本地 Agent 评测工作台。可在同一组任务上比较模型、提示词和运行方案，分析回答质量、检索引用、首段延迟和成本。支持从业务反馈生成任务，通过评审后发布到本机版本库。
 
 ![多 Agent 横评界面，展示两个 Codex 方案在相同检索题上的实测值](docs/compare.png)
 
@@ -8,10 +8,14 @@
 
 ## 选择评测方式
 
+[模型评测与并行实验指南](docs/models.md) 说明如何区分基座直测、固定 Agent 换模型和端到端 Agent 评测。实验支持任意多组目标。默认同时派发 3 组，可自行调整。
+
 | 想做的事 | 页面 | 输出 |
 | --- | --- | --- |
 | 分析单次评测 | 单 Agent 能力 | 34 项指标、计量范围、样本数和逐题明细。可选权重、目标值和方向 |
-| 横向比较模型和 Agent | 多 Agent 横评 | 选择已有运行或新建 2–12 组配置。按相同任务版本对齐，导出 HTML、CSV、JSON，不计算综合分或排名 |
+| 横向比较模型和 Agent | 多 Agent 横评 | 选择已有运行或任意添加配置。按相同任务版本对齐，导出 HTML、CSV、JSON，不计算综合分或排名 |
+| 只测模型回答 | 基座直测 | 仅发送题面，支持本机 Ollama、Raw 无模板补全、ChatGPT 直连与兼容 API |
+| 在同一套 Agent 流程中替换模型 | 固定 Agent 换模型 | 模型并行跑相同快照，查看排队、首段延迟、输出分布、消耗构成和逐题热力图 |
 | 定位退化 | 逐题对比、失败回流 | 逐题奖励差、缺失项、手工标注与复测 |
 | 建设与维护题集 | Benchmark 中心、反馈与验收 | 数据来源、需求、评审分派、仲裁、Git 发布、回滚、固定版本周度回归 |
 | 构造专项评测 | 基准与专项接入、PPT 渲染验收 | Hub 导入、授权数据转换、隐藏 SQL 库、代码用例、多轮对话、截图与多模态复核 |
@@ -24,7 +28,7 @@
 
 已部署的工作区可直接双击 **启动 Theseus.command**。服务只监听 [127.0.0.1:8765](http://127.0.0.1:8765/)。窗口打开期间请保留启动它的终端，按 Ctrl+C 可关闭服务。再次双击会复用已启动的服务。运行中的评测有独立进程，需要中止时先在详情页点「停止评测」。
 
-新安装需要 Git、uv、Node.js 22.12+、npm、Docker 和 Docker Compose。PPT 浏览器渲染还需 Google Chrome。可使用 Docker Desktop 或 Colima。启动脚本通过 uv 准备 Python 3.12 并按锁文件安装依赖。首次安装和获取容器镜像需要联网。
+新安装需要 Git、uv、Node.js 22.12+、npm、Docker 和 Docker Compose。PPT 浏览器渲染还需 Google Chrome。可使用 Docker Desktop 或 Colima。启动脚本通过 uv 准备 Python 3.12 并按锁文件安装依赖。首次安装和获取容器镜像需要联网。单独做模型直测无需 Docker。
 
 ```bash
 git clone https://github.com/AlvinyfZhang/Theseus.git
@@ -46,6 +50,7 @@ cd Theseus
 
 | 执行方式 | 连接方式 | 何时使用 |
 | --- | --- | --- |
+| Ollama 本机 | 读取本机 11434 端口的已安装模型列表 | 支持模型直测、固定 Agent 与多 Agent 实验 |
 | Codex 流式 | 官方 Codex App Server，使用当前 ChatGPT 登录，优先选择账号默认可用模型 | 首段可见文本计时、用量及模型信息 |
 | Codex CLI | 终端执行 `codex login` 选择 ChatGPT。每次通过官方 `codex exec` 发起独立请求 | 沿用本机 ChatGPT 登录。忽略用户配置并移除子进程的 API key 覆盖项 |
 | ChatGPT 直连 | 在「模型与环境」点击 **Continue with ChatGPT**，在官方页面同意 Theseus 使用套餐，再选可用模型 | 适用于有资格的本地个人项目用户。使用独立的 OAuth 授权和 Responses API |
@@ -79,7 +84,7 @@ CLI 模式调用本机工具，凭据由 CLI 管理，Theseus 不复制其登录
 ./theseusctl rank YOUR_GITHUB_LOGIN
 ```
 
-`-n` 指定单次运行内的并发数，`-k` 指定每题试验次数。同一沙箱后端共享一个队列，每次执行一组。省略 `--wait` 后返回运行编号。使用 `--wait` 时进程退出码反映执行是否完整，通过率看输出中的 pass 和 fail。
+`-n` 指定单次运行内的并发数，`-k` 指定每题试验次数。单独提交的运行按后端排队。矩阵实验按指定的并发目标数派发。省略 `--wait` 后返回运行编号。使用 `--wait` 时进程退出码反映执行是否完整，通过率看输出中的 pass 和 fail。
 
 ## 接入任务
 

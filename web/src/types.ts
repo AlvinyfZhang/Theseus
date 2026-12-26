@@ -28,6 +28,20 @@ export type Trial = {
   phases: Record<string, number | null>
 }
 export type Run = {
+  mode?: 'agent' | 'direct' | 'fixed'
+  raw?: boolean
+  connection?: string
+  model_digest?: string
+  inference?: { temperature: number; seed: number; num_ctx: number; num_predict: number }
+  live?: {
+    trial: string
+    phase: string
+    at: number
+    first: number | null
+    characters: number
+    started: number
+  }[]
+
   id: string
   name: string
   tasks: string[]
@@ -68,7 +82,7 @@ export type Run = {
 export type Detail = {
   observation?: {
     values: Record<string, number | null>
-    meta: { retrieved?: string[]; citations?: string[]; model: string; source: string }
+    meta: { retrieved?: string[]; citations?: string[]; model: string; source: string; finish?: string }
   }
   check?: { actual: string | null; expected: string; rule: Rule }
   trace?: {
@@ -107,6 +121,7 @@ export type Start = {
   provider?: string
 }
 export const providers: Record<string, string> = {
+  ollama: 'Ollama 本机',
   service: '外部 Agent 服务',
   classifier: '本地分类器',
   'codex-stream': 'Codex 流式',

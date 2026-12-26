@@ -1,5 +1,6 @@
-"""A worker survives closing the dashboard. Only one job holds the queue lock."""
+"""Detached workers. Experiment groups are scheduled by the bounded dispatcher."""
 
+import asyncio
 import fcntl
 import os
 import signal
@@ -15,7 +16,7 @@ from .runtime import image_id
 from .tasks import ROOT, read, save
 
 
-def work(job):
+def work(job, batched=False):
     folder = locate(job)
     spec = read(folder / "manifest.json")
     state = dict(status="queued")
@@ -28,7 +29,8 @@ def work(job):
         return (folder / "stop").exists()
 
     try:
-        with queue_path(folder, spec).open("a") as lock:
+        lock_path = folder / "worker.lock" if batched else queue_path(folder, spec)
+        with lock_path.open("a") as lock:
             while not stop():
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -39,6 +41,22 @@ def work(job):
                 change("cancelled", ended=time.time())
                 return
             change("preparing", started=time.time())
+            if spec.get("mode") == "direct":
+                from .direct import execute
+
+                change("running", engine="model-api")
+                asyncio.run(execute(folder, spec))
+                items = trials(folder)
+                save(folder / "trials.json", items)
+                if stop():
+                    change("cancelled", ended=time.time())
+                elif len(items) != len(spec["tasks"]) * spec["samples"] or any(
+                    t["score"] is None for t in items
+                ):
+                    change("error", ended=time.time(), message="模型返回不完整，请查看试验详情")
+                else:
+                    change("done", ended=time.time())
+                return
             env = prepare_runtime(folder, spec)
             if stop():
                 change("cancelled", ended=time.time())
@@ -111,4 +129,4 @@ def work(job):
 
 
 if __name__ == "__main__":
-    work(sys.argv[1])
+    work(sys.argv[1], "--batch" in sys.argv)

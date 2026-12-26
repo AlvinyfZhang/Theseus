@@ -794,7 +794,9 @@ export function LabPage({
     replay(job, trial)
     setPane('replay')
   }
-  const completed = runs.filter((r) => r.count || info?.activities.some((a) => a.job === r.id))
+  const completed = runs.filter(
+    (r) => r.mode !== 'direct' && (r.count || info?.activities.some((a) => a.job === r.id)),
+  )
   const alerts = runs.filter((r) => r.status === 'error' || r.counts.error > 0)
   return (
     <>

@@ -1,3 +1,4 @@
+import { ProcessChart, ModeLabel } from './charts'
 import { useEffect, useState } from 'react'
 import {
   ArrowLeft,
@@ -144,14 +145,21 @@ export function TrialModal({
             #{r.id.slice(0, 6)} · {t.id}
           </small>
         </div>
-        <div className="phase">
-          {Object.entries(phases).map(([key, title]) => (
-            <div key={key}>
-              {title}
-              <b>{dur(t.phases[key])}</b>
-            </div>
-          ))}
-        </div>
+        {r.mode === 'direct' ? (
+          <div className="note">
+            仅提交原始题面。模型请求 {dur(t.phases.agent_execution)}，本地判分 {dur(t.phases.verifier)}。
+            {d?.observation?.meta.finish === 'length' ? '生成到达输出上限。' : ''}
+          </div>
+        ) : (
+          <div className="phase">
+            {Object.entries(phases).map(([key, title]) => (
+              <div key={key}>
+                {title}
+                <b>{dur(t.phases[key])}</b>
+              </div>
+            ))}
+          </div>
+        )}
         <Warning error={error || t.error} />
         {(t.error.includes('用量') || t.error.includes('额度')) && (
           <External url={usage}>管理用量</External>
@@ -301,9 +309,11 @@ export function TrialModal({
         <a className="btn" href={'#feedback?job=' + r.id + '&trial=' + t.id} onClick={close}>
           转入验收
         </a>
-        <a className="btn" href={'#lab/replay?job=' + r.id + '&trial=' + t.id} onClick={close}>
-          沙箱回放
-        </a>
+        {r.mode !== 'direct' && (
+          <a className="btn" href={'#lab/replay?job=' + r.id + '&trial=' + t.id} onClick={close}>
+            沙箱回放
+          </a>
+        )}
         <Button onClick={() => retest([t.task])}>
           <RotateCcw />
           单题复测
@@ -354,6 +364,7 @@ export function RunPage({
     }
   }, [id, stamp])
   if (!r) return <Empty>{error || '正在读取运行记录…'}</Empty>
+  const route = r.mode === 'direct' ? 'models' : r.mode === 'fixed' ? 'fixed' : 'ability'
   const live = active(r),
     bad = [...new Set(r.trials.filter((t) => t.status !== 'pass').map((t) => t.task))]
   const filtered = r.trials.filter((t) => status === 'all' || t.status === status)
@@ -383,7 +394,7 @@ export function RunPage({
           </Button>
         ) : (
           <>
-            <Button onClick={() => goto('ability/' + r.id)}>能力指标</Button>
+            <Button onClick={() => goto(route + '/' + r.id)}>能力指标</Button>
             <Button onClick={() => goto('compare/' + r.id)}>
               <GitCompareArrows />
               对比
@@ -402,17 +413,28 @@ export function RunPage({
         )}
       </PageTitle>
       <Warning error={error || r.message || ''} />
+      <ProcessChart runs={[r]} refresh={refresh} />
       <section className="card padded stack">
         <div className="actions wrap">
           <Badge status={r.status} />
+          <ModeLabel run={r} />
           <Agent name={r.provider} />
+          {r.provider === 'ollama' && r.inference && (
+            <small>
+              上下文 {r.inference.num_ctx} · 最大输出 {r.inference.num_predict} · 温度{' '}
+              {r.inference.temperature} · 种子 {r.inference.seed}
+            </small>
+          )}
           {r.runtime_info && (
             <small>
               {r.runtime_info.name} · {r.runtime_info.backend}
             </small>
           )}
           {r.group && (
-            <a href={'#matrix/' + r.group} className="text-link">
+            <a
+              href={'#' + (route === 'ability' ? 'matrix' : route) + '/' + r.group}
+              className="text-link"
+            >
               同组横评
             </a>
           )}
@@ -530,7 +552,16 @@ export function RunPage({
             运行日志与环境
           </summary>
           <p>
-            Harbor {r.harbor} · Docker · {r.image?.slice(0, 20)}
+            {r.mode === 'direct'
+              ? (r.raw ? 'Raw 纯文本补全' : '原始题面直连') +
+                ' · ' +
+                (r.model_digest?.slice(0, 18) || r.model)
+              : 'Harbor ' +
+                (r.harbor || '') +
+                ' · ' +
+                (r.runtime_info?.backend || 'Docker') +
+                ' · ' +
+                (r.image?.slice(0, 20) || '')}
           </p>
           <div className="between">
             <small>{r.path}</small>
@@ -538,7 +569,10 @@ export function RunPage({
               {copied ? <Check /> : <Copy />}复制路径
             </Button>
           </div>
-          <pre className="dark">{r.log.trim() || '等待 Harbor 返回输出…'}</pre>
+          <pre className="dark">
+            {r.log.trim() ||
+              (r.mode === 'direct' ? '原始模型请求记录可在试验明细中查看。' : '等待 Harbor 返回输出…')}
+          </pre>
         </details>
       </section>
       {trial && (

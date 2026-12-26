@@ -75,7 +75,7 @@ data: {"type":"final","result":{"retrieved":["HR-02"],"citations":["HR-02"],"too
 - 运行方案的短期对话、压缩历史、跨次记忆分别保存在试验状态、上下文和按身份分隔的记忆库里。跨次记忆需开启召回并用 remember 动作写入。仅对正文做字数控制，不等价于供应商 token 上限。
 - 选择「本地逐步检查点」等带快照的方案后，支持在主容器可写层和 Agent 状态上分支。暂停时可补充指令，等待窗口 100 秒。通过「沙箱回放」打开无网络的临时容器，查看文件、执行命令、复核奖励或从该状态继续。载入测试后禁止续跑，以免泄露答案。会话在约 15 分钟后到期。旧记录需确认后才能尝试执行已有命令重建。
 - 检查点是 Docker 镜像加运行状态。不会恢复进程内存、挂载卷、其他容器、浏览器存活会话、远端服务或网络响应。检查点在 Docker 中保留，会占用磁盘，不能无审查地分享。
-- 本机按执行后端分队列，组内并发由 Harbor 负责。在当前数据目录的 `access.json` 可设置 actors（项目/身份到容器 UID 的映射）、providers、backends、max_parallel、max_trials、max_cpus 和 max_memory_mb。建议独立工作区使用不同的系统账号、Docker 上下文和 THESEUS_HOME。评审人姓名属于本地操作记录，不提供企业账号认证。
+- 单独运行按执行后端分队列，批量实验按目标并发分发，组内任务由 Harbor 或直测执行器处理。在当前数据目录的 `access.json` 可设置 actors（项目/身份到容器 UID 的映射）、providers、backends、max_parallel、max_trials、max_cpus 和 max_memory_mb。建议独立工作区使用不同的系统账号、Docker 上下文和 THESEUS_HOME。评审人姓名属于本地操作记录，不提供企业账号认证。
 
 ```json
 {"actors":{"eval/runner":1001},"providers":["codex-stream","oracle","nop"],"backends":["docker"],"max_parallel":2,"max_trials":50,"max_cpus":2,"max_memory_mb":2048}

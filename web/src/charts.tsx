@@ -1,0 +1,410 @@
+import { useState, useEffect } from 'react'
+import { Activity, BarChart3, Rows3, ScatterChart, CircleStop } from 'lucide-react'
+import { active, Run, api, dur, labels, pc, message } from './types'
+import { Button, Picker, Badge, Empty, Warning } from './ui'
+import './charts.css'
+
+export const paint = (i: number) =>
+  ['#5358ea', '#079e86', '#e89535', '#d95179', '#227bb4', '#8b54cd', '#789922', '#ac6b46'][i] ||
+  'hsl(' + Math.round((i * 137.507) % 360) + ' 55% 47%)'
+const fmt = (n: number) => n.toLocaleString('zh-CN', { maximumFractionDigits: n > 1 ? 2 : 7 })
+const modeName = (r: Run) =>
+  r.mode === 'direct'
+    ? r.raw
+      ? 'Raw 原始补全'
+      : '基座直测'
+    : r.mode === 'fixed'
+      ? '固定 Agent'
+      : 'Agent 评测'
+type D = { id: string; label: string; unit: string }
+type R = {
+  id: string
+  agent: string
+  planned: number
+  metrics: Record<string, { value: number | null; n: number }>
+  rows: {
+    id: string
+    task: string
+    values: Record<string, number | null>
+    meta: { source: string; finish?: string }
+  }[]
+}
+const phaseNames: Record<string, string> = { request: '等待首段', stream: '生成中', verify: '已返回' }
+export function ProcessChart({ runs, refresh }: { runs: Run[]; refresh: () => void }) {
+  const [now, update] = useState(Date.now() / 1000),
+    [busy, setBusy] = useState(false),
+    [err, fail] = useState('')
+  const live = runs.filter(active)
+  useEffect(() => {
+    if (!live.length) return
+    const t = setInterval(() => update(Date.now() / 1000), 500)
+    return () => clearInterval(t)
+  }, [live.length])
+  if (!runs.length) return null
+  const start = Math.min(...runs.map((r) => r.created))
+  const end = Math.max(...runs.map((r) => r.ended || now)),
+    span = Math.max(1, end - start)
+  const count = runs.reduce((n, r) => n + r.count, 0),
+    total = runs.reduce((n, r) => n + r.total, 0)
+  const passed = runs.reduce((n, r) => n + r.counts.pass, 0),
+    bad = runs.reduce((n, r) => n + r.counts.fail, 0),
+    errors = count - passed - bad
+  const running = live.filter((r) => r.status === 'running').length,
+    queued = live.filter((r) => r.status === 'queued').length
+  const width = (n: number) => Math.min(100, (100 * n) / total) + '%'
+  async function stop() {
+    setBusy(true)
+    try {
+      await Promise.all(live.map((r) => api('runs/' + r.id + '/stop', {})))
+      refresh()
+    } catch (e) {
+      fail(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="card ticks">
+      <div className="card-head wrap">
+        <h2 className="with-icon">
+          <Activity />
+          {live.length ? '实时执行' : '执行时间线'}
+        </h2>
+        <div className="actions wrap">
+          {live.length > 0 && (
+            <>
+              <span className="progressNow">
+                {running} 执行　{queued} 排队
+              </span>
+              <Button disabled={busy} onClick={stop} kind="danger">
+                <CircleStop />
+                停止所选运行
+              </Button>
+            </>
+          )}
+          <small>
+            {runs.length} 组 · {count} / {total} 次试验 · 总跨度 {dur(span)}
+          </small>
+        </div>
+      </div>
+      <Warning error={err} />
+      <div className="timelineBody">
+        <div className="totalTrack">
+          {[passed, bad, errors].map((n, i) => (
+            <span
+              key={i}
+              style={{ width: width(n), background: ['#19ad88', '#f5aa52', '#e55b70'][i] }}
+            />
+          ))}
+        </div>
+        <div className="chartLegend">
+          {['通过 ' + passed, '未通过 ' + bad, '异常 ' + errors, '未完成 ' + (total - count)].map(
+            (v, i) => (
+              <small key={v}>
+                <i style={{ background: ['#19ad88', '#f5aa52', '#e55b70', '#dce1ed'][i] }} />
+                {v}
+              </small>
+            ),
+          )}
+          <b>{pc(count / total)} 完成</b>
+        </div>
+        <div className="chartScroll">
+          <div className="timeRows">
+            {runs.map((r, i) => {
+              const ended = r.ended ?? now,
+                from = r.started ?? ended
+              const note = r.live
+                ?.map(
+                  (s) =>
+                    (phaseNames[s.phase] || s.phase) +
+                    ' ' +
+                    (s.characters ? s.characters + ' 字' : '') +
+                    (s.first != null ? ' · 首段 ' + fmt(s.first) + ' ms' : ''),
+                )
+                .join(' / ')
+              return (
+                <div className="timeLine" key={r.id}>
+                  <a href={'#runs/' + r.id} title={r.name}>
+                    <i style={{ background: paint(i) }} />
+                    {r.agent_label || r.name}
+                  </a>
+                  <div
+                    className="range"
+                    title={'等待 ' + dur(from - r.created) + ' · 运行 ' + dur(ended - from)}
+                  >
+                    <span
+                      style={{
+                        left: (100 * (r.created - start)) / span + '%',
+                        width: Math.max(0, (100 * (from - r.created)) / span) + '%',
+                      }}
+                    />
+                    {r.started && (
+                      <span
+                        className={active(r) ? 'moving' : ''}
+                        style={{
+                          backgroundColor: paint(i),
+                          left: (100 * (from - start)) / span + '%',
+                          width: Math.max(0.3, (100 * (ended - from)) / span) + '%',
+                        }}
+                      />
+                    )}
+                  </div>
+                  <small>
+                    {r.count}/{r.total} · {dur(Math.max(0, ended - from))}
+                  </small>
+                  <Badge status={r.status} />
+                  {active(r) && (
+                    <small className="liveDetail">
+                      {note || (r.status === 'running' ? '已派发，等待返回数据' : labels[r.status])}
+                    </small>
+                  )}
+                </div>
+              )
+            })}
+            <div className="timeLine ruler">
+              <span>灰色为队列等待</span>
+              <div>
+                {[0, 0.25, 0.5, 0.75, 1].map((frac) => (
+                  <small key={frac}>{dur(frac * span)}</small>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function Distribution({ reports, defs }: { reports: R[]; defs: D[] }) {
+  const [selected, pick] = useState('latency')
+  const choices = defs.filter((d) => reports.some((r) => r.rows.some((t) => t.values[d.id] != null)))
+  const current = choices.find((d) => d.id === selected) || choices[0]
+  if (!current) return <Empty>等待第一个有效试验</Empty>
+  const data = reports.map((r) =>
+    r.rows
+      .map((t) => ({ task: t.task, v: t.values[current.id] }))
+      .filter((t): t is { task: string; v: number } => t.v != null),
+  )
+  const xMax =
+    data.reduce((m, a) => a.reduce((n, x) => Math.max(n, x.v), m), current.unit === '%' ? 100 : 0) || 1
+  const xMin = data.reduce((m, a) => a.reduce((n, x) => Math.min(n, x.v), m), 0)
+  const pos = (n: number) => (100 * (n - xMin)) / (xMax - xMin) + '%'
+  return (
+    <section className="card">
+      <div className="card-head wrap">
+        <h2 className="with-icon">
+          <ScatterChart />
+          逐次数据分布
+        </h2>
+        <Picker
+          label="分布指标"
+          options={Object.fromEntries(choices.map((d) => [d.id, d.label]))}
+          value={current.id}
+          set={pick}
+        />
+      </div>
+      <div className="vizList">
+        {reports.map((r, i) => (
+          <div key={r.id} className="vizRow">
+            <span title={r.agent}>{r.agent}</span>
+            <div className="stripDots">
+              {data[i].map((p, k) => (
+                <i
+                  key={k}
+                  title={p.task + ' · ' + fmt(p.v) + ' ' + current.unit}
+                  style={{ left: pos(p.v), background: paint(i), top: 7 + (k % 3) * 4 }}
+                />
+              ))}
+            </div>
+            <b>{r.metrics[current.id].value != null ? fmt(r.metrics[current.id].value!) : '—'}</b>
+          </div>
+        ))}
+        <div className="vizRow">
+          <small>{current.unit || '数值'}</small>
+          <div className="between">
+            <small>{fmt(xMin)}</small>
+            <small>{fmt(xMax)}</small>
+          </div>
+          <small>平均</small>
+        </div>
+      </div>
+    </section>
+  )
+}
+function Breakdown({ reports }: { reports: R[] }) {
+  const [kind, set] = useState('time')
+  const fields = kind === 'time' ? ['ttft', 'latency'] : ['input', 'output']
+  const values = reports.map((r) => {
+    const a = r.metrics[fields[0]].value,
+      b = r.metrics[fields[1]].value
+    if (kind === 'time') {
+      const paired = r.rows.filter((v) => v.values.latency != null && v.values.ttft != null)
+      if (paired.length && paired.length === r.metrics.latency.n)
+        return [a ?? 0, b == null ? 0 : Math.max(0, b - (a ?? 0)), b]
+      return [null, null, b]
+    }
+    return [a, b, a == null || b == null ? null : a + b]
+  })
+  const max = Math.max(1, ...values.map((v) => v[2] || 0))
+  return (
+    <section className="card">
+      <div className="card-head wrap">
+        <h2 className="with-icon">
+          <BarChart3 />
+          消耗构成
+        </h2>
+        <div className="tabs">
+          {['time', 'tokens'].map((v, i) => (
+            <button key={v} onClick={() => set(v)} className={kind === v ? 'chosen' : ''}>
+              {['响应时间', 'Tokens'][i]}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="vizList">
+        {values.map(([a, b, n], i) => (
+          <div className="vizRow" key={reports[i].id}>
+            <span title={reports[i].agent}>{reports[i].agent}</span>
+            <div className="sumbar" title={a == null ? '仅有合计' : fmt(a) + ' + ' + fmt(b || 0)}>
+              {a == null ? (
+                <i style={{ width: ((n || 0) * 100) / max + '%', background: '#a9b4d3' }} />
+              ) : (
+                <>
+                  <i style={{ width: (a * 100) / max + '%' }} />
+                  <i style={{ width: ((b || 0) * 100) / max + '%' }} />
+                </>
+              )}
+            </div>
+            <b>{n == null ? '—' : fmt(n)}</b>
+          </div>
+        ))}
+        <div className="chartLegend">
+          <small>
+            <i style={{ background: '#565ce9' }} />
+            {kind === 'time' ? '首段等待' : '输入'}
+          </small>
+          <small>
+            <i style={{ background: '#28b69c' }} />
+            {kind === 'time' ? '返回余下内容' : '输出'}
+          </small>
+          <small>平均 · {kind === 'time' ? '毫秒' : 'token'}</small>
+        </div>
+      </div>
+    </section>
+  )
+}
+export function VisualResults({
+  data,
+  runs,
+}: {
+  data: { reports: R[]; definitions: D[] }
+  runs: Run[]
+}) {
+  const [view, set] = useState('pass_rate')
+  const { reports, definitions } = data
+  const tasks = [...new Set(reports.flatMap((r) => r.rows.map((t) => t.task)))]
+  const choices = definitions.filter((d) =>
+    reports.some((r) => r.rows.some((t) => t.values[d.id] != null)),
+  )
+  const selected = choices.find((d) => d.id === view) || choices[0]
+  const truncations = reports.reduce(
+    (s, r) => s + r.rows.filter((t) => t.meta.finish === 'length').length,
+    0,
+  )
+  if (!tasks.length || !selected) return null
+  const lookup = new Map(runs.flatMap((r) => r.cases.map((c) => [c.id, c.title] as const)))
+  const values = reports.map((r) => {
+    const map = new Map<string, number[]>()
+    for (const t of r.rows) {
+      const n = t.values[selected.id]
+      if (n != null) {
+        if (!map.has(t.task)) map.set(t.task, [])
+        map.get(t.task)!.push(n)
+      }
+    }
+    return Object.fromEntries([...map].map(([k, v]) => [k, v.reduce((a, b) => a + b, 0) / v.length]))
+  })
+  const max = values.reduce(
+    (n, m) => Object.values(m).reduce((x, v) => Math.max(x, Math.abs(v)), n),
+    selected.unit === '%' ? 100 : 1e-7,
+  )
+  return (
+    <>
+      {truncations > 0 && (
+        <div className="note">
+          {truncations} 次输出触及生成上限。判分以实际返回内容为准，建议增加输出预算后复核。
+        </div>
+      )}
+      <div className="twinCharts">
+        <Breakdown reports={reports} />
+        <Distribution reports={reports} defs={definitions} />
+      </div>
+      <section className="card">
+        <div className="card-head wrap">
+          <h2 className="with-icon">
+            <Rows3 />
+            逐题热力图
+          </h2>
+          <div className="actions wrap">
+            <small>深色表示数值更大 · {selected.unit || '均值'}</small>
+            <Picker
+              label="热图指标"
+              value={selected.id}
+              set={set}
+              options={Object.fromEntries(choices.map((d) => [d.id, d.label]))}
+            />
+          </div>
+        </div>
+        <div className="scroll heatWrap">
+          <table className="heatTable">
+            <thead>
+              <tr>
+                <th>任务 / 组</th>
+                {reports.map((r, i) => (
+                  <th key={r.id}>
+                    <i style={{ background: paint(i) }} />
+                    {r.agent}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {tasks.map((id) => (
+                <tr key={id}>
+                  <td>{lookup.get(id) || id}</td>
+                  {reports.map((r, i) => {
+                    const value = values[i][id]
+                    return (
+                      <td key={r.id}>
+                        {value == null ? (
+                          '—'
+                        ) : (
+                          <a
+                            href={'#runs/' + r.id}
+                            style={{
+                              background:
+                                'rgba(74,81,225,' + (0.055 + (0.79 * Math.abs(value)) / max) + ')',
+                              color: Math.abs(value) / max > 0.62 ? 'white' : '#373a6e',
+                            }}
+                            title={r.agent + ' · ' + id}
+                          >
+                            {fmt(value)}
+                            {selected.unit === '%' ? '%' : ''}
+                          </a>
+                        )}
+                      </td>
+                    )
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </>
+  )
+}
+export function ModeLabel({ run }: { run: Run }) {
+  return <small className="runKind">{modeName(run)}</small>
+}

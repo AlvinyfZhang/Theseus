@@ -182,7 +182,7 @@ class WorkbenchAgent(BaseAgent):
         return "theseus-" + os.getenv("THESEUS_PROVIDER", "codex")
 
     def version(self):
-        return "0.2.0"
+        return "0.3.0"
 
     async def setup(self, environment):
         pass
@@ -236,7 +236,7 @@ class WorkbenchAgent(BaseAgent):
         async def ask(prompt):
             if spec.get("instruction"):
                 prompt = spec["instruction"] + "\n\n" + prompt
-            timing = Timing()
+            timing = Timing(self.logs_dir / "live.json")
             if provider == "service":
                 from .service import request
 
@@ -265,10 +265,18 @@ class WorkbenchAgent(BaseAgent):
                 reply, usage = classify(model_data(model), question), None
                 timing.model = model
             elif provider == "compatible":
-                reply, usage = await compatible(prompt, model, timing)
+                from .direct import connection
+
+                reply, usage = await compatible(
+                    prompt, model, timing, connection(spec.get("connection", ""))
+                )
+            elif provider == "ollama":
+                from .direct import ollama
+
+                reply, usage = await ollama(prompt, model, timing, False, spec.get("inference"))
             else:
                 reply, usage = await ask_cli(provider, model, prompt, timing)
-            calls.append(timing.finish(usage))
+            calls.append(dict(timing.finish(usage), server=getattr(timing, "server", {})))
             save(self.logs_dir / "telemetry.json", dict(calls=calls))
             return reply, usage
 
