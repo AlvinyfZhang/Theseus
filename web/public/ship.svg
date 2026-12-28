@@ -1,6 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
-  <path d="M21.4 1 4.5 25h16.9V1Z" fill="#5155e9"/>
-  <path d="M24 6.2V25h12.4L24 6.2Z" fill="#8989ff"/>
-  <path d="m1 27.6 8.2 9.1h20.6l9.1-9.1H1Z" fill="#292d76"/>
-  <path d="m1 27.6 8.2 9.1h9.9l-6.3-9.1H1Z" fill="#5155e9"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44" fill="none">
+  <rect width="44" height="44" rx="10" fill="#101B2D"/>
+  <rect x="0.75" y="0.75" width="42.5" height="42.5" rx="9.25" stroke="#243552" stroke-width="1.5"/>
+  <!-- Mast -->
+  <rect x="20.6" y="7.5" width="1.8" height="20.5" rx="0.9" fill="#94A3B8"/>
+  <!-- Iterative Sail Planks: top-to-bottom / aft-to-fore plank replacement -->
+  <path d="M13.5 11.2 20 8.8v3.6l-7.6 1.2 1.1-2.4Z" fill="#526987"/>
+  <path d="M11.6 15.6 20 14.3v3.8l-9.6 1 1.2-3.5Z" fill="#8AA0BA"/>
+  <path d="M9.6 20.6 20 19.6v4.1H8.4l1.2-3.1Z" fill="#F4EFE6"/>
+  <!-- Forward evolving sail slats (newly forged gold & terracotta planks) -->
+  <path d="M23.2 10.6 30.8 14.4l-1.3 2.5-6.3-1.4v-4.9Z" fill="#D4A359"/>
+  <path d="M23.2 17.2 32.8 19.5l-1.5 3.6-8.1.6v-6.5Z" fill="#D96B43"/>
+  <!-- Segmented Hull: old weathered aft planks transitioning to newly replaced bow planks -->
+  <path d="M7.5 26.8h8.2l1.2 5.4h-6.1l-3.3-5.4Z" fill="#465D7A"/>
+  <path d="M16.9 26.8h8.8l-.6 5.4h-7l-1.2-5.4Z" fill="#E6DFD2"/>
+  <path d="M26.9 26.8h9.6l-3.9 5.4h-6.3l.6-5.4Z" fill="#D4A359"/>
+  <!-- Keel wake / continuous iteration arc -->
+  <path d="M9.5 35.4c5.8 1.6 19.2 1.6 25 0" stroke="#D96B43" stroke-width="1.6" stroke-linecap="round"/>
 </svg>

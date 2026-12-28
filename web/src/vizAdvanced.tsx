@@ -84,8 +84,9 @@ export function RadarCompare({
             <polygon
               key={ring}
               fill="none"
-              stroke="#e1e5f2"
+              stroke="#e3e0d8"
               strokeWidth="1"
+              strokeDasharray={ring < 1 ? '3 3' : undefined}
               points={axes.map((_, i) => pt(i, ring).join(',')).join(' ')}
             />
           ))}
@@ -94,8 +95,8 @@ export function RadarCompare({
             const [lx, ly] = pt(i, 1.2)
             return (
               <g key={ax.id}>
-                <line x1={cx} y1={cy} x2={x} y2={y} stroke="#e6eaf5" strokeWidth="1" />
-                <text x={lx} y={ly + 4} textAnchor="middle" fontSize="11" fill="#4f5670">
+                <line x1={cx} y1={cy} x2={x} y2={y} stroke="#e8e5dd" strokeWidth="1" />
+                <text x={lx} y={ly + 4} textAnchor="middle" fontSize="11" fontWeight="500" fill="#52555d">
                   {ax.label}
                 </text>
               </g>
@@ -104,19 +105,35 @@ export function RadarCompare({
           {visible.map((r, ri) => {
             const color = paint(ri)
             const focused = !hover || hover === r.id
-            const pts = axes.map((ax, ai) => pt(ai, norm(ax, ax.vals[ri])).join(',')).join(' ')
+            const coords = axes.map((ax, ai) => pt(ai, norm(ax, ax.vals[ri])))
+            const pts = coords.map((c) => c.join(',')).join(' ')
             return (
-              <polygon
+              <g
                 key={r.id}
-                points={pts}
-                fill={color}
-                fillOpacity={focused ? 0.16 : 0.03}
-                stroke={color}
-                strokeWidth={hover === r.id ? 2.6 : 1.8}
-                strokeOpacity={focused ? 0.95 : 0.25}
                 onMouseEnter={() => setHover(r.id)}
                 onMouseLeave={() => setHover(null)}
-              />
+              >
+                <polygon
+                  points={pts}
+                  fill={color}
+                  fillOpacity={focused ? 0.13 : 0.025}
+                  stroke={color}
+                  strokeWidth={hover === r.id ? 2.4 : 1.75}
+                  strokeOpacity={focused ? 0.95 : 0.22}
+                />
+                {coords.map(([vx, vy], vi) => (
+                  <circle
+                    key={vi}
+                    cx={vx}
+                    cy={vy}
+                    r={hover === r.id ? 3.2 : 2.3}
+                    fill="#fdfcfa"
+                    stroke={color}
+                    strokeWidth="1.6"
+                    opacity={focused ? 0.95 : 0.25}
+                  />
+                ))}
+              </g>
             )
           })}
         </svg>
@@ -201,22 +218,37 @@ export function ParetoChart({
       </div>
       <div className="paretoWrap">
         <svg viewBox="0 0 380 242" className="paretoSvg" role="img" aria-label="质量与性价比散点图">
+          <rect x="46" y="30" width="155" height="88" fill="#0e6b6b" fillOpacity="0.038" />
+          <text x="54" y="109" fontSize="9.5" fill="#0e6b6b" fillOpacity="0.72" fontWeight="500">
+            ↖ 更优区
+          </text>
           {[0, 0.25, 0.5, 0.75, 1].map((f) => {
             const y = 30 + f * 176
-            return <line key={f} x1="46" y1={y} x2="356" y2={y} stroke="#ebeff7" strokeWidth="1" />
+            return (
+              <line
+                key={f}
+                x1="46"
+                y1={y}
+                x2="356"
+                y2={y}
+                stroke="#e8e5dd"
+                strokeWidth="1"
+                strokeDasharray={f < 1 ? '3 3' : undefined}
+              />
+            )
           })}
-          <line x1="46" y1="206" x2="356" y2="206" stroke="#c8d0e4" />
-          <line x1="46" y1="30" x2="46" y2="206" stroke="#c8d0e4" />
-          <text x="46" y="228" fontSize="10" fill="#6b7288">
+          <line x1="46" y1="206" x2="356" y2="206" stroke="#d0ccc2" />
+          <line x1="46" y1="30" x2="46" y2="206" stroke="#d0ccc2" />
+          <text x="46" y="228" fontSize="10" fill="#73767e">
             {fmtVal(xMin)}
           </text>
-          <text x="356" y="228" textAnchor="end" fontSize="10" fill="#6b7288">
+          <text x="356" y="228" textAnchor="end" fontSize="10" fill="#73767e">
             {fmtVal(xMax)}
           </text>
-          <text x="40" y="34" textAnchor="end" fontSize="10" fill="#6b7288">
+          <text x="40" y="34" textAnchor="end" fontSize="10" fill="#73767e">
             {fmtVal(yMax)}
           </text>
-          <text x="40" y="209" textAnchor="end" fontSize="10" fill="#6b7288">
+          <text x="40" y="209" textAnchor="end" fontSize="10" fill="#73767e">
             {fmtVal(yMin)}
           </text>
           {pts.map((p) => {

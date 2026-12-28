@@ -1267,7 +1267,7 @@ function Training({ device, perform, busy, start }: Context) {
                 ))}
                 {['train', 'valid'].map((kind, i) => {
                   const vals = r.points.filter((p) => p.kind === kind),
-                    color = i ? '#13a789' : '#565be8'
+                    color = i ? '#0E6B6B' : '#14213D'
                   return (
                     <g key={kind}>
                       <polyline

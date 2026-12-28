@@ -19,7 +19,6 @@ import {
   FileWarning,
   GitCompareArrows,
   History,
-  Layers,
   LayoutDashboard,
   Menu,
   PanelLeft,
@@ -42,6 +41,7 @@ import { ImportersPage } from './importers'
 import './styles.css'
 import { Studio } from './studio'
 import './studio.css'
+import './theme.css'
 import { HarborUpdate } from './upstream'
 
 const links = [
@@ -505,29 +505,6 @@ function App() {
           <div className="overline">配置与支持</div>
           {nav(13, links.length)}
         </nav>
-        <div className="side-bottom">
-          <a href="#settings" className="engine" title="查看 Harbor 自动更新与运行环境">
-            <div className="engine-icon">
-              <Layers />
-            </div>
-            <div>
-              <b>Harbor</b>
-              <small>
-                v{status?.harbor || '…'}
-                {status?.harbor_sha ? ' · ' + status.harbor_sha.slice(0, 7) : ''}
-              </small>
-            </div>
-            <i
-              className={
-                status?.harbor_state === 'fallback'
-                  ? 'warn'
-                  : status?.harbor_state === 'checking' || status?.harbor_state === 'installing'
-                    ? 'busy'
-                    : ''
-              }
-            />
-          </a>
-        </div>
       </aside>
       <div className="desk">
         <header>

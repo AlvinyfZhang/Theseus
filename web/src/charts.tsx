@@ -6,8 +6,8 @@ import { ParetoChart, RadarCompare } from './vizAdvanced'
 import './charts.css'
 
 export const paint = (i: number) =>
-  ['#5358ea', '#079e86', '#e89535', '#d95179', '#227bb4', '#8b54cd', '#789922', '#ac6b46'][i] ||
-  'hsl(' + Math.round((i * 137.507) % 360) + ' 55% 47%)'
+  ['#14213D', '#0E6B6B', '#C2593F', '#B88635', '#2B5B84', '#2F6F4E', '#8B3A62', '#5C6470'][i] ||
+  'hsl(' + Math.round((i * 137.507) % 360) + ' 42% 38%)'
 const fmt = (n: number) =>
   n.toLocaleString('zh-CN', { maximumFractionDigits: Math.abs(n) > 1 ? 2 : 7 })
 const modeName = (r: Run) =>
@@ -112,7 +112,7 @@ export function ProcessChart({ runs, refresh }: { runs: Run[]; refresh: () => vo
           {[passed, bad, errors].map((n, i) => (
             <span
               key={i}
-              style={{ width: width(n), background: ['#19ad88', '#f5aa52', '#e55b70'][i] }}
+              style={{ width: width(n), background: ['#0E6B6B', '#C98A2E', '#C24641'][i] }}
             />
           ))}
         </div>
@@ -120,7 +120,7 @@ export function ProcessChart({ runs, refresh }: { runs: Run[]; refresh: () => vo
           {['通过 ' + passed, '未通过 ' + bad, '异常 ' + errors, '未完成 ' + Math.max(0, total - count)].map(
             (v, i) => (
               <small key={v}>
-                <i style={{ background: ['#19ad88', '#f5aa52', '#e55b70', '#dce1ed'][i] }} />
+                <i style={{ background: ['#0E6B6B', '#C98A2E', '#C24641', '#dedbd2'][i] }} />
                 {v}
               </small>
             ),
@@ -309,11 +309,11 @@ function Breakdown({ reports }: { reports: R[] }) {
         ))}
         <div className="chartLegend">
           <small>
-            <i style={{ background: '#565ce9' }} />
+            <i style={{ background: '#14213D' }} />
             {kind === 'time' ? '首段等待' : '输入'}
           </small>
           <small>
-            <i style={{ background: '#28b69c' }} />
+            <i style={{ background: '#0E6B6B' }} />
             {kind === 'time' ? '返回余下内容' : '输出'}
           </small>
           <small>平均 · {kind === 'time' ? '毫秒' : 'token'}</small>
@@ -414,16 +414,16 @@ export function VisualResults({
                     const ratio = value == null ? 0 : Math.min(1, Math.abs(value) / max)
                     const bg = lowerBetter
                       ? ratio <= 0.35
-                        ? 'rgba(25,173,136,' + (0.12 + (0.35 - ratio) * 0.6) + ')'
-                        : 'rgba(232,126,53,' + (0.1 + ratio * 0.68) + ')'
-                      : 'rgba(74,81,225,' + (0.055 + 0.79 * ratio) + ')'
+                        ? 'rgba(14,107,107,' + (0.12 + (0.35 - ratio) * 0.55) + ')'
+                        : 'rgba(194,89,63,' + (0.1 + ratio * 0.62) + ')'
+                      : 'rgba(14,107,107,' + (0.07 + 0.76 * ratio) + ')'
                     const fg = lowerBetter
-                      ? ratio > 0.72
-                        ? 'white'
-                        : '#3d3326'
-                      : ratio > 0.62
-                        ? 'white'
-                        : '#373a6e'
+                      ? ratio > 0.7
+                        ? '#fdfcfa'
+                        : '#3e2d24'
+                      : ratio > 0.6
+                        ? '#fdfcfa'
+                        : '#133d3d'
                     return (
                       <td key={r.id}>
                         {value == null ? (

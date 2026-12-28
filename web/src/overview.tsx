@@ -55,16 +55,16 @@ function Trend({ data }: { data: Run[] }) {
           <svg className="lines" viewBox="0 0 600 156" preserveAspectRatio="none">
             <defs>
               <linearGradient id="fill" x1="0" x2="0" y1="0" y2="1">
-                <stop stopColor="#585bf2" stopOpacity=".21" />
-                <stop offset="1" stopColor="#585bf2" stopOpacity=".015" />
+                <stop stopColor="#14213D" stopOpacity=".13" />
+                <stop offset="1" stopColor="#14213D" stopOpacity=".008" />
               </linearGradient>
             </defs>
             <path d={line + ' L600 156 L0 156 Z'} fill={pts.length > 1 ? 'url(#fill)' : 'none'} />
             <path
               d={line}
               fill="none"
-              stroke="#5358ed"
-              strokeWidth="2.7"
+              stroke="#14213D"
+              strokeWidth="2.2"
               vectorEffect="non-scaling-stroke"
             />
           </svg>
@@ -105,9 +105,9 @@ function Breakdown({ data }: { data: Run[] }) {
   let start = 0
   const parts = (
     [
-      ['pass', '通过', '#23b58b'],
-      ['fail', '未通过', '#ffad55'],
-      ['error', '异常', '#f16a7b'],
+      ['pass', '通过', '#0E6B6B'],
+      ['fail', '未通过', '#C98A2E'],
+      ['error', '异常', '#C24641'],
     ] as const
   ).map(([k, label, color]) => {
     const count = data.reduce((s, r) => s + r.counts[k], 0),
@@ -125,7 +125,7 @@ function Breakdown({ data }: { data: Run[] }) {
       <div className="distribution">
         <div className="donut">
           <svg viewBox="0 0 120 120">
-            {!n && <circle cx={60} cy={60} r={50} stroke="#e9edf4" strokeWidth={13} fill="none" />}
+            {!n && <circle cx={60} cy={60} r={50} stroke="#e7e4dc" strokeWidth={11} fill="none" />}
             {parts
               .filter((p) => p.count)
               .map((p) => (
@@ -135,7 +135,7 @@ function Breakdown({ data }: { data: Run[] }) {
                   cy={60}
                   r={50}
                   stroke={p.color}
-                  strokeWidth={13}
+                  strokeWidth={11}
                   fill="none"
                   pathLength={100}
                   transform="rotate(-90 60 60)"
