@@ -68,6 +68,9 @@ function Trend({ data }: { data: Run[] }) {
               vectorEffect="non-scaling-stroke"
             />
           </svg>
+          {hover != null && pts[hover] && (
+            <div className="trendGuide" style={{ left: pts[hover].x / 6 + '%' }} />
+          )}
           {pts.map(({ x, y }, i) => (
             <button
               className={'point ' + (hover === i ? 'on' : '')}
@@ -84,10 +87,11 @@ function Trend({ data }: { data: Run[] }) {
               {hover === i && (
                 <span
                   className={'tooltip ' + (x > 365 ? 'right' : '')}
-                  style={{ top: Math.min(y / 1.56, 69) + '%' }}
+                  style={{ top: Math.min(y / 1.56, 65) + '%' }}
                 >
                   {runs[i].name}
                   <strong>{fmt(vals[i])}</strong>
+                  <em>点击查看详情 ↗</em>
                 </span>
               )}
             </button>
@@ -101,6 +105,8 @@ function Trend({ data }: { data: Run[] }) {
 }
 
 function Breakdown({ data }: { data: Run[] }) {
+  const [hover, setHover] = useState<'pass' | 'fail' | 'error' | null>(null)
+  const [pinned, setPinned] = useState<'pass' | 'fail' | 'error' | null>(null)
   const n = data.reduce((s, r) => s + r.count, 0)
   let start = 0
   const parts = (
@@ -116,11 +122,12 @@ function Breakdown({ data }: { data: Run[] }) {
     start += part
     return { k, label, color, count, part, offset }
   })
+  const focused = parts.find((p) => p.k === (hover ?? pinned))
   return (
     <section className="card breakdown">
       <div className="card-head">
         <h2>试验结果分布</h2>
-        <span className="small-muted">按试验计</span>
+        <span className="small-muted">{focused ? focused.label + ' · ' + pc(focused.part) : '悬停或点击分段查看'}</span>
       </div>
       <div className="distribution">
         <div className="donut">
@@ -128,38 +135,63 @@ function Breakdown({ data }: { data: Run[] }) {
             {!n && <circle cx={60} cy={60} r={50} stroke="#e7e4dc" strokeWidth={11} fill="none" />}
             {parts
               .filter((p) => p.count)
-              .map((p) => (
-                <circle
-                  key={p.k}
-                  cx={60}
-                  cy={60}
-                  r={50}
-                  stroke={p.color}
-                  strokeWidth={11}
-                  fill="none"
-                  pathLength={100}
-                  transform="rotate(-90 60 60)"
-                  strokeDasharray={Math.max(0.05, 100 * p.part - (p.part === 1 ? 0 : 0.8)) + ' 100'}
-                  strokeDashoffset={-100 * p.offset}
-                />
-              ))}
+              .map((p) => {
+                const isAct = focused?.k === p.k
+                const dim = focused && !isAct
+                return (
+                  <circle
+                    key={p.k}
+                    cx={60}
+                    cy={60}
+                    r={50}
+                    stroke={p.color}
+                    strokeWidth={isAct ? 14 : 11}
+                    opacity={dim ? 0.28 : 1}
+                    style={{ cursor: 'pointer', transition: 'stroke-width 0.16s, opacity 0.16s' }}
+                    fill="none"
+                    pathLength={100}
+                    transform="rotate(-90 60 60)"
+                    strokeDasharray={Math.max(0.05, 100 * p.part - (p.part === 1 ? 0 : 0.8)) + ' 100'}
+                    strokeDashoffset={-100 * p.offset}
+                    onMouseEnter={() => setHover(p.k)}
+                    onMouseLeave={() => setHover(null)}
+                    onClick={() => setPinned((cur) => (cur === p.k ? null : p.k))}
+                  >
+                    <title>
+                      {p.label}：{p.count} ({pc(p.part)})
+                    </title>
+                  </circle>
+                )
+              })}
           </svg>
           <div>
-            <strong>{n}</strong>
-            <small>试验总数</small>
+            <strong style={focused ? { color: focused.color } : undefined}>
+              {focused ? focused.count : n}
+            </strong>
+            <small>{focused ? focused.label + ' · ' + pc(focused.part) : '试验总数'}</small>
           </div>
         </div>
         <div className="legend">
-          {parts.map((p) => (
-            <div key={p.k}>
-              <span>
-                <i style={{ background: p.color }} />
-                {p.label}
-              </span>
-              <b>{p.count}</b>
-              <small>{pc(p.part)}</small>
-            </div>
-          ))}
+          {parts.map((p) => {
+            const isAct = focused?.k === p.k
+            return (
+              <button
+                type="button"
+                key={p.k}
+                className={'donutRow ' + (isAct ? 'on' : '')}
+                onMouseEnter={() => setHover(p.k)}
+                onMouseLeave={() => setHover(null)}
+                onClick={() => setPinned((cur) => (cur === p.k ? null : p.k))}
+              >
+                <span>
+                  <i style={{ background: p.color }} />
+                  {p.label}
+                </span>
+                <b>{p.count}</b>
+                <small>{pc(p.part)}</small>
+              </button>
+            )
+          })}
         </div>
       </div>
     </section>

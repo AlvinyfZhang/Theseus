@@ -1100,8 +1100,13 @@ function Training({ device, perform, busy, start }: Context) {
   })
   const [id, choose] = useState(''),
     [prompt, change] = useState(''),
-    [reply, show] = useState('')
+    [reply, show] = useState(''),
+    [hoverStep, setHoverStep] = useState<number | null>(null),
+    [pinStep, setPinStep] = useState<number | null>(null)
   const r = runs.find((v) => v.id === id) || runs[0]
+  const activeStep = hoverStep ?? pinStep
+  const activeTrainPt = r?.points.find((p) => p.kind === 'train' && p.step === activeStep)
+  const activeValidPt = r?.points.find((p) => p.kind === 'valid' && p.step === activeStep)
   const max = r ? Math.max(0.01, ...r.points.map((p) => p.loss)) : 1
   const minStep = r?.points.length ? Math.min(0, ...r.points.map((p) => p.step)) : 0
   const maxStep = Math.max(minStep + 1, r?.config.iters || 1, ...(r?.points.map((p) => p.step) || [1]))
@@ -1256,15 +1261,37 @@ function Training({ device, perform, busy, start }: Context) {
                 </small>
               </div>
               <Warning error={r.error || ''} />
-              <svg className="lossPlot" viewBox="0 0 550 224">
+              <svg
+                className="lossPlot"
+                viewBox="0 0 550 224"
+                onMouseLeave={() => setHoverStep(null)}
+              >
                 {[0, 1, 2, 3, 4].map((j) => (
                   <g key={j}>
-                    <line x1={25} x2={525} y1={12 + 45 * j} y2={12 + 45 * j} stroke="#e4e6f3" />
+                    <line
+                      x1={25}
+                      x2={525}
+                      y1={12 + 45 * j}
+                      y2={12 + 45 * j}
+                      stroke="#e8e5dd"
+                      strokeDasharray={j < 4 ? '3 3' : undefined}
+                    />
                     <text x={1} y={17 + 45 * j}>
                       {(max * (1 - j / 4)).toFixed(1)}
                     </text>
                   </g>
                 ))}
+                {activeStep != null && (
+                  <line
+                    x1={X(activeStep)}
+                    x2={X(activeStep)}
+                    y1={12}
+                    y2={192}
+                    stroke="#0E6B6B"
+                    strokeWidth="1"
+                    strokeDasharray="3 3"
+                  />
+                )}
                 {['train', 'valid'].map((kind, i) => {
                   const vals = r.points.filter((p) => p.kind === kind),
                     color = i ? '#0E6B6B' : '#14213D'
@@ -1272,25 +1299,39 @@ function Training({ device, perform, busy, start }: Context) {
                     <g key={kind}>
                       <polyline
                         stroke={color}
-                        strokeWidth="2.6"
+                        strokeWidth="2.4"
                         fill="none"
                         points={vals
                           .map((p) => X(p.step) + ',' + (192 - (p.loss * 180) / max))
                           .join(' ')}
                       />
-                      {vals.map((p, n) => (
-                        <circle
-                          key={n}
-                          cx={X(p.step)}
-                          cy={192 - (p.loss * 180) / max}
-                          r={3.2}
-                          fill={color}
-                        >
-                          <title>
-                            Step {p.step} · {p.loss}
-                          </title>
-                        </circle>
-                      ))}
+                      {vals.map((p, n) => {
+                        const cx = X(p.step)
+                        const cy = 192 - (p.loss * 180) / max
+                        const hot = activeStep === p.step
+                        return (
+                          <g
+                            key={n}
+                            style={{ cursor: 'pointer' }}
+                            onMouseEnter={() => setHoverStep(p.step)}
+                            onClick={() => setPinStep((s) => (s === p.step ? null : p.step))}
+                          >
+                            <circle cx={cx} cy={cy} r={10} fill="transparent" />
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r={hot ? 5 : 3.2}
+                              fill={hot ? '#fdfcfa' : color}
+                              stroke={color}
+                              strokeWidth={hot ? 2 : 0}
+                            >
+                              <title>
+                                Step {p.step} · {kind === 'train' ? '训练' : '验证'} {p.loss}
+                              </title>
+                            </circle>
+                          </g>
+                        )
+                      })}
                     </g>
                   )
                 })}
@@ -1304,9 +1345,22 @@ function Training({ device, perform, busy, start }: Context) {
                   {r.config.iters}
                 </text>
               </svg>
-              <div className="between">
-                <small>紫色 · 训练损失</small>
-                <small>绿色 · 验证损失</small>
+              <div className="chartLegend between wrap">
+                <div className="actions">
+                  <small>
+                    <i style={{ background: '#14213D' }} />
+                    训练损失
+                  </small>
+                  <small>
+                    <i style={{ background: '#0E6B6B' }} />
+                    验证损失
+                  </small>
+                </div>
+                <small>
+                  {activeStep != null
+                    ? `Step ${activeStep} · 训练 ${activeTrainPt ? activeTrainPt.loss.toFixed(4) : '—'} · 验证 ${activeValidPt ? activeValidPt.loss.toFixed(4) : '—'}${pinStep != null ? '（已锁定，点击点取消）' : ''}`
+                    : '悬停或点击曲线节点查看单步损失'}
+                </small>
               </div>
               <details>
                 <summary>运行日志</summary>

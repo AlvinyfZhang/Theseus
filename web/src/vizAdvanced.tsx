@@ -290,6 +290,7 @@ export function ParetoChart({
   const [xMetric, setX] = useState('latency')
   const [yMetric, setY] = useState('accuracy')
   const [tip, setTip] = useState<string | null>(null)
+  const [pinned, setPinned] = useState<string | null>(null)
   const xOpts: Record<string, string> = {
     latency: '平均回答耗时 (ms)',
     ttft: '首 Token 延迟 (ms)',
@@ -325,7 +326,12 @@ export function ParetoChart({
   const ySpan = yMax - yMin || Math.max(1, Math.abs(yMax) * 0.2)
   const padX = (x: number) => 46 + ((x - (xMin - xSpan * 0.08)) / (xSpan * 1.16)) * 310
   const padY = (y: number) => 206 - ((y - (yMin - ySpan * 0.08)) / (ySpan * 1.16)) * 176
-  const activePt = pts.find((p) => p.id === tip)
+  const activeId = tip ?? pinned
+  const activePt = pts.find((p) => p.id === activeId)
+  const acx = activePt ? padX(activePt.x) : 0
+  const acy = activePt ? padY(activePt.y) : 0
+  const pillX = Math.min(286, Math.max(114, acx))
+  const pillY = acy > 58 ? acy - 22 : acy + 24
 
   return (
     <section className="card">
@@ -362,6 +368,12 @@ export function ParetoChart({
           })}
           <line x1="46" y1="206" x2="356" y2="206" stroke="#d0ccc2" />
           <line x1="46" y1="30" x2="46" y2="206" stroke="#d0ccc2" />
+          {activePt && (
+            <g pointerEvents="none">
+              <line x1={acx} y1={acy} x2={acx} y2={206} stroke={activePt.color} strokeOpacity="0.45" strokeDasharray="3 3" />
+              <line x1={46} y1={acy} x2={acx} y2={acy} stroke={activePt.color} strokeOpacity="0.45" strokeDasharray="3 3" />
+            </g>
+          )}
           <text x="46" y="228" fontSize="10" fill="#73767e">
             {fmtVal(xMin)}
           </text>
@@ -377,36 +389,68 @@ export function ParetoChart({
           {pts.map((p) => {
             const cx = padX(p.x)
             const cy = padY(p.y)
+            const isAct = activeId === p.id
+            const dim = activeId != null && !isAct
             return (
-              <a key={p.id} href={'#runs/' + p.id}>
+              <g
+                key={p.id}
+                style={{ cursor: 'pointer' }}
+                onMouseEnter={() => setTip(p.id)}
+                onMouseLeave={() => setTip(null)}
+                onClick={() => setPinned((cur) => (cur === p.id ? null : p.id))}
+              >
+                <circle cx={cx} cy={cy} r={14} fill="transparent" />
+                {isAct && <circle cx={cx} cy={cy} r={11} fill={p.color} fillOpacity="0.16" />}
                 <circle
                   cx={cx}
                   cy={cy}
-                  r={tip === p.id ? 8 : 6}
+                  r={isAct ? 7.5 : 5.8}
                   fill={p.color}
-                  fillOpacity="0.88"
-                  stroke="#fff"
-                  strokeWidth="1.5"
-                  onMouseEnter={() => setTip(p.id)}
-                  onMouseLeave={() => setTip(null)}
+                  fillOpacity={dim ? 0.3 : 0.92}
+                  stroke="#fdfcfa"
+                  strokeWidth={isAct ? '2' : '1.5'}
                 >
                   <title>
                     {p.agent} · {xOpts[xMetric]}: {fmtVal(p.x)} · {yOpts[yMetric]}: {fmtVal(p.y)}
                   </title>
                 </circle>
-              </a>
+              </g>
             )
           })}
+          {activePt && (
+            <g pointerEvents="none">
+              <rect x={pillX - 66} y={pillY - 11} width="132" height="20" rx="5" fill="#141619" fillOpacity="0.93" />
+              <text x={pillX} y={pillY + 2} textAnchor="middle" fontSize="9.5" fontWeight="600" fill="#fdfcfa">
+                {fmtVal(activePt.x)} · {fmtVal(activePt.y, yMetric.includes('rate') || yMetric.includes('acc') || yMetric === 'recall' ? '%' : '')}
+              </text>
+            </g>
+          )}
         </svg>
+        <div className="paretoChips">
+          {pts.slice(0, 8).map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className={'paretoChip ' + (activeId === p.id ? 'on' : '')}
+              onMouseEnter={() => setTip(p.id)}
+              onMouseLeave={() => setTip(null)}
+              onClick={() => setPinned((cur) => (cur === p.id ? null : p.id))}
+            >
+              <i style={{ background: p.color }} />
+              <span>{p.agent}</span>
+            </button>
+          ))}
+        </div>
         <div className="paretoFoot">
           {activePt ? (
-            <span>
+            <span className="paretoReadout">
               <i style={{ background: activePt.color }} />
               <b>{activePt.agent}</b> · {xOpts[xMetric]} {fmtVal(activePt.x)} · {yOpts[yMetric]}{' '}
               {fmtVal(activePt.y)}
+              <a href={'#runs/' + activePt.id}>查看详情 ↗</a>
             </span>
           ) : (
-            <small>左上角代表更高质量与更低延迟/消耗。悬停查看详情，点击数据点跳转原记录。</small>
+            <small>左上角代表更高质量与更低延迟/消耗。悬停或点击圆点/图例锁定对比并跳转详情。</small>
           )}
         </div>
       </div>

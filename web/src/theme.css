@@ -744,3 +744,234 @@ dialog::backdrop {
   font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
+.trendGuide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  border-left: 1px dashed rgba(14, 107, 107, 0.45);
+  pointer-events: none;
+}
+.tooltip em {
+  display: block;
+  margin-top: 2px;
+  font-style: normal;
+  font-size: 10px;
+  color: #8fd3cf;
+}
+.donutRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  transition: background 0.14s, border-color 0.14s;
+}
+.donutRow:hover,
+.donutRow.on {
+  background: #f3f1eb;
+  border-color: #e2dfd6;
+}
+.donutRow span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  font-size: 13px;
+}
+.donutRow i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.donutRow b {
+  font-variant-numeric: tabular-nums;
+}
+.donutRow small {
+  color: #7c7f87;
+  min-width: 44px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.paretoChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.paretoChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid #e4e1d8;
+  background: #faf9f5;
+  color: #464952;
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.paretoChip i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+}
+.paretoChip:hover,
+.paretoChip.on {
+  border-color: var(--accent);
+  background: #eef5f4;
+  color: var(--ink);
+}
+.paretoReadout {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.paretoReadout a,
+.vizReadout a {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 560;
+  white-space: nowrap;
+}
+.vizReadout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: #f7f6f1;
+  border: 1px solid #e8e5dd;
+  font-size: 12px;
+  color: #4b4e57;
+  min-height: 32px;
+}
+.vizReadout span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.vizReadout i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  flex: none;
+}
+.vizReadout b,
+.vizReadout strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.vizAgentLink {
+  color: var(--ink);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vizAgentLink:hover {
+  color: var(--accent);
+}
+.interactiveRow {
+  padding: 4px 6px;
+  margin: 0 -6px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.14s;
+}
+.interactiveRow.hot,
+.timeLine.hot {
+  background: #f5f3ed;
+  border-radius: 7px;
+}
+.timeLine a.range {
+  display: block;
+}
+.sumbar i {
+  transition: opacity 0.15s;
+}
+.sumbar i.dim {
+  opacity: 0.25;
+}
+.legendBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: #5b5e66;
+  cursor: pointer;
+}
+.legendBtn i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.legendBtn:hover,
+.legendBtn.on {
+  background: #f0eee7;
+  border-color: #dcd9cf;
+  color: var(--ink);
+}
+.stripMean {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 1.5px;
+  background: rgba(20, 22, 25, 0.35);
+  pointer-events: none;
+}
+.stripDot {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 1.5px solid #fdfcfa;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+  transition: transform 0.12s, box-shadow 0.12s;
+}
+.stripDot:hover,
+.stripDot.on {
+  transform: translate(-50%, -50%) scale(1.45);
+  z-index: 4;
+  box-shadow: 0 0 0 3px rgba(14, 107, 107, 0.22);
+}
+.heatReadout {
+  margin: 0 20px 10px;
+}
+.heatColHead {
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s, color 0.12s;
+}
+.heatColHead:hover,
+.heatColHead.colHot,
+.heatColHead.sorted {
+  background: #efede5 !important;
+  color: var(--ink);
+}
+.heatTable tr.rowHot td:first-child {
+  background: #f5f3ec;
+  color: var(--ink);
+  font-weight: 600;
+}
+.heatTable td.colHot {
+  background: rgba(14, 107, 107, 0.045);
+}
