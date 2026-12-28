@@ -365,7 +365,8 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { err: string }> 
 function App() {
   const [hash, setHash] = useState(location.hash)
   const [small, setSmall] = useState(false),
-    [menu, setMenu] = useState(false)
+    [menu, setMenu] = useState(false),
+    [crestHover, setCrestHover] = useState(false)
   const [status, setStatus] = useState<Status>(),
     [accounts, setAccounts] = useState<Account[]>([])
   const [runs, setRuns] = useState<Run[]>([]),
@@ -481,10 +482,27 @@ function App() {
     <div className={'shell ' + (small ? 'compact ' : '') + (menu ? 'show-menu' : '')}>
       {menu && <button className="shade" onClick={() => setMenu(false)} aria-label="收起导航" />}
       <aside>
-        <a href="#overview" className="brand">
+        <a
+          href="#overview"
+          className="brand"
+          onMouseEnter={() => setCrestHover(true)}
+          onMouseLeave={() => setCrestHover(false)}
+        >
           <img src="/logo.png" alt="Theseus" />
-          <b>Theseus</b>
+          <div className="brandText">
+            <b>Theseus</b>
+            <small>Θησεύς · 评测台</small>
+          </div>
         </a>
+        {crestHover && (
+          <div className={'crestPopover ' + (small ? 'compact' : '')} aria-hidden="true">
+            <img src="/logo.png" alt="" />
+            <div>
+              <strong>Theseus · Θησεύς</strong>
+              <small>白帆之约 · 木板迭代 · 三头奔牛 · 线性文字 𐀳𐀮𐀄 · 克里特迷宫</small>
+            </div>
+          </div>
+        )}
         <nav>
           <div className="overline">工作空间</div>
           {nav(0, 2)}

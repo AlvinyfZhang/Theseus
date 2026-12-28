@@ -1,5 +1,5 @@
 <p>
-  <img src="docs/logo.png" alt="Theseus Logo" width="64" height="64" />
+  <img src="docs/logo.png" alt="Theseus Logo" width="128" height="128" />
 </p>
 
 # Theseus
