@@ -613,3 +613,134 @@ dialog::backdrop {
 .totalTrack {
   background: #eceae2;
 }
+.radarAxis {
+  cursor: pointer;
+}
+.radarAxis:hover text {
+  fill: var(--accent);
+}
+.radarPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 210px;
+  min-width: 200px;
+}
+.radarAxisHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #5b5e66;
+  padding: 0 4px;
+}
+.radarReset {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0;
+}
+.radarReset:hover {
+  text-decoration: underline;
+}
+.radarLegend {
+  max-height: 120px;
+}
+.radarRow {
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  transition: background 0.14s, border-color 0.14s;
+}
+.radarRow:hover,
+.radarRow.active {
+  background: #f3f1eb;
+}
+.radarRow.pinned {
+  background: #edf4f3;
+  border-color: #c8dfdd;
+}
+.radarRow small {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.radarDetail {
+  background: #f8f7f3;
+  border: 1px solid #e7e4dc;
+  border-radius: 8px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.radarDetailHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.radarDetailHead span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.radarDetailHead i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  flex: none;
+}
+.radarDetailHead a {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.radarGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.radarCell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: var(--surface);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.12s, background 0.12s;
+}
+.radarCell:hover {
+  border-color: #d6d3ca;
+}
+.radarCell.on {
+  border-color: var(--accent);
+  background: #eef5f4;
+}
+.radarCell span {
+  font-size: 10.5px;
+  color: #6c6f77;
+}
+.radarCell b {
+  font-size: 12px;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}

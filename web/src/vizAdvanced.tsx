@@ -31,7 +31,10 @@ export function RadarCompare({
   reports: ReportLike[]
   paint: (i: number) => string
 }) {
-  const [hover, setHover] = useState<string | null>(null)
+  const [hoverModel, setHoverModel] = useState<string | null>(null)
+  const [pinnedModel, setPinnedModel] = useState<string | null>(null)
+  const [hoverAxis, setHoverAxis] = useState<number | null>(null)
+  const [pinnedAxis, setPinnedAxis] = useState<number | null>(null)
   const visible = reports.slice(0, 10)
   if (!visible.length) return null
 
@@ -39,22 +42,38 @@ export function RadarCompare({
     const primaryHasAny = visible.some((r) => r.metrics[ax.id]?.value != null)
     const activeId = primaryHasAny ? ax.id : ax.fallback
     const unit =
-      activeId === 'citation_recall'
-        ? '%'
-        : activeId === 'refs'
-          ? '份'
-          : ax.unit
+      activeId === 'citation_recall' ? '%' : activeId === 'refs' ? '份' : activeId === 'length' ? '字' : ax.unit
+    const rawLabel =
+      activeId === 'decode_tps'
+        ? '解码速度'
+        : activeId === 'ttft'
+          ? '首 Token 延迟'
+          : activeId === 'latency'
+            ? '平均耗时'
+            : activeId === 'tokens'
+              ? 'Token 消耗'
+              : activeId === 'length'
+                ? '回答长度'
+                : activeId === 'refs'
+                  ? '平均引用'
+                  : ax.label
     const vals = visible.map((r) => r.metrics[activeId]?.value ?? null)
     const finite = vals.filter((v): v is number => v != null && Number.isFinite(v))
     const max = finite.length ? Math.max(...finite) : 1
     const min = finite.length ? Math.min(...finite) : 0
-    return { ...ax, unit, vals, min, max: max || 1, active: finite.length > 0 }
+    return { ...ax, activeId, rawLabel, unit, vals, min, max: max || 1, active: finite.length > 0 }
   })
   if (axes.filter((a) => a.active).length < 3) return null
 
+  const activeModelId = hoverModel ?? pinnedModel
+  const activeAxisIdx = hoverAxis ?? pinnedAxis ?? axes.findIndex((a) => a.active)
+  const curAxis = axes[activeAxisIdx] ?? axes[0]
+  const inspectReport = visible.find((r) => r.id === activeModelId) ?? visible[0]
+  const inspectIdx = Math.max(0, visible.findIndex((r) => r.id === inspectReport.id))
+
   const cx = 165
   const cy = 148
-  const radius = 104
+  const radius = 102
   const pt = (idx: number, ratio: number) => {
     const angle = (Math.PI * 2 * idx) / axes.length - Math.PI / 2
     return [cx + Math.cos(angle) * radius * ratio, cy + Math.sin(angle) * radius * ratio]
@@ -66,6 +85,16 @@ export function RadarCompare({
     if (v <= 0) return 1
     return Math.min(1, Math.max(0.12, (ax.min > 0 ? ax.min : 1) / v))
   }
+  const tipModelIdx = hoverModel ? visible.findIndex((r) => r.id === hoverModel) : -1
+  const tipPt =
+    tipModelIdx >= 0 && hoverAxis != null
+      ? (() => {
+          const ax = axes[hoverAxis]
+          const [vx, vy] = pt(hoverAxis, norm(ax, ax.vals[tipModelIdx]))
+          const txt = fmtVal(ax.vals[tipModelIdx], ax.unit)
+          return { x: Math.min(266, Math.max(64, vx)), y: vy > 52 ? vy - 18 : vy + 24, txt }
+        })()
+      : null
 
   return (
     <section className="card">
@@ -75,7 +104,7 @@ export function RadarCompare({
           多维能力雷达图
         </h2>
         <small>
-          外圈表示更优（仅做视觉形状对照，不合成总分{reports.length > 10 ? ' · 显示前 10 组' : ''}）
+          外圈表示更优 · 悬停或点击顶点/轴名切换维度明细{reports.length > 10 ? ' · 显示前 10 组' : ''}
         </small>
       </div>
       <div className="radarWrap">
@@ -92,11 +121,32 @@ export function RadarCompare({
           ))}
           {axes.map((ax, i) => {
             const [x, y] = pt(i, 1)
-            const [lx, ly] = pt(i, 1.2)
+            const [lx, ly] = pt(i, 1.21)
+            const onAxis = activeAxisIdx === i
             return (
-              <g key={ax.id}>
-                <line x1={cx} y1={cy} x2={x} y2={y} stroke="#e8e5dd" strokeWidth="1" />
-                <text x={lx} y={ly + 4} textAnchor="middle" fontSize="11" fontWeight="500" fill="#52555d">
+              <g
+                key={ax.id}
+                className="radarAxis"
+                onMouseEnter={() => setHoverAxis(i)}
+                onMouseLeave={() => setHoverAxis(null)}
+                onClick={() => setPinnedAxis((p) => (p === i ? null : i))}
+              >
+                <line
+                  x1={cx}
+                  y1={cy}
+                  x2={x}
+                  y2={y}
+                  stroke={onAxis ? '#0e6b6b' : '#e8e5dd'}
+                  strokeWidth={onAxis ? '1.5' : '1'}
+                />
+                <text
+                  x={lx}
+                  y={ly + 4}
+                  textAnchor="middle"
+                  fontSize="11"
+                  fontWeight={onAxis ? '650' : '500'}
+                  fill={onAxis ? '#0e6b6b' : '#52555d'}
+                >
                   {ax.label}
                 </text>
               </g>
@@ -104,52 +154,125 @@ export function RadarCompare({
           })}
           {visible.map((r, ri) => {
             const color = paint(ri)
-            const focused = !hover || hover === r.id
+            const focused = !activeModelId || activeModelId === r.id
+            const exact = activeModelId === r.id
             const coords = axes.map((ax, ai) => pt(ai, norm(ax, ax.vals[ri])))
             const pts = coords.map((c) => c.join(',')).join(' ')
             return (
-              <g
-                key={r.id}
-                onMouseEnter={() => setHover(r.id)}
-                onMouseLeave={() => setHover(null)}
-              >
+              <g key={r.id}>
                 <polygon
                   points={pts}
                   fill={color}
-                  fillOpacity={focused ? 0.13 : 0.025}
+                  fillOpacity={exact ? 0.17 : focused ? 0.11 : 0.025}
                   stroke={color}
-                  strokeWidth={hover === r.id ? 2.4 : 1.75}
+                  strokeWidth={exact ? 2.4 : 1.7}
                   strokeOpacity={focused ? 0.95 : 0.22}
+                  style={{ cursor: 'pointer' }}
+                  onMouseEnter={() => setHoverModel(r.id)}
+                  onMouseLeave={() => setHoverModel(null)}
+                  onClick={() => setPinnedModel((p) => (p === r.id ? null : r.id))}
                 />
-                {coords.map(([vx, vy], vi) => (
-                  <circle
-                    key={vi}
-                    cx={vx}
-                    cy={vy}
-                    r={hover === r.id ? 3.2 : 2.3}
-                    fill="#fdfcfa"
-                    stroke={color}
-                    strokeWidth="1.6"
-                    opacity={focused ? 0.95 : 0.25}
-                  />
-                ))}
+                {coords.map(([vx, vy], vi) => {
+                  const ax = axes[vi]
+                  const hot = (exact && activeAxisIdx === vi) || (hoverModel === r.id && hoverAxis === vi)
+                  return (
+                    <g
+                      key={vi}
+                      style={{ cursor: 'pointer' }}
+                      onMouseEnter={() => {
+                        setHoverModel(r.id)
+                        setHoverAxis(vi)
+                      }}
+                      onMouseLeave={() => {
+                        setHoverModel(null)
+                        setHoverAxis(null)
+                      }}
+                      onClick={() => {
+                        setPinnedModel(r.id)
+                        setPinnedAxis(vi)
+                      }}
+                    >
+                      <circle cx={vx} cy={vy} r="10" fill="transparent" />
+                      <circle
+                        cx={vx}
+                        cy={vy}
+                        r={hot ? 4.6 : activeAxisIdx === vi ? 3.3 : 2.3}
+                        fill={hot ? color : '#fdfcfa'}
+                        stroke={hot ? '#fdfcfa' : color}
+                        strokeWidth={hot ? '1.8' : '1.6'}
+                        opacity={focused ? 0.98 : 0.28}
+                      >
+                        <title>
+                          {r.agent} · {ax.rawLabel}: {fmtVal(ax.vals[vi], ax.unit)}
+                        </title>
+                      </circle>
+                    </g>
+                  )
+                })}
               </g>
             )
           })}
+          {tipPt && (
+            <g pointerEvents="none">
+              <rect x={tipPt.x - 42} y={tipPt.y - 12} width="84" height="20" rx="5" fill="#141619" fillOpacity="0.92" />
+              <text x={tipPt.x} y={tipPt.y + 1.5} textAnchor="middle" fontSize="10.5" fontWeight="600" fill="#fdfcfa">
+                {tipPt.txt}
+              </text>
+            </g>
+          )}
         </svg>
-        <div className="radarLegend">
-          {visible.map((r, ri) => (
-            <div
-              key={r.id}
-              className={'radarRow ' + (hover === r.id ? 'active' : '')}
-              onMouseEnter={() => setHover(r.id)}
-              onMouseLeave={() => setHover(null)}
-            >
-              <i style={{ background: paint(ri) }} />
-              <span title={r.agent}>{r.agent}</span>
-              <small>{fmtVal(r.metrics.accuracy?.value ?? r.metrics.pass_rate?.value, '%')}</small>
+        <div className="radarPanel">
+          <div className="radarAxisHead">
+            <span>当前维度：{curAxis.rawLabel}</span>
+            {pinnedAxis != null && (
+              <button type="button" className="radarReset" onClick={() => setPinnedAxis(null)}>
+                取消锁定
+              </button>
+            )}
+          </div>
+          <div className="radarLegend">
+            {visible.map((r, ri) => {
+              const isAct = activeModelId === r.id
+              const isPin = pinnedModel === r.id
+              return (
+                <div
+                  key={r.id}
+                  className={'radarRow ' + (isAct ? 'active ' : '') + (isPin ? 'pinned' : '')}
+                  onMouseEnter={() => setHoverModel(r.id)}
+                  onMouseLeave={() => setHoverModel(null)}
+                  onClick={() => setPinnedModel((p) => (p === r.id ? null : r.id))}
+                >
+                  <i style={{ background: paint(ri) }} />
+                  <span title={r.agent}>{r.agent}</span>
+                  <small>{fmtVal(curAxis.vals[ri], curAxis.unit)}</small>
+                </div>
+              )
+            })}
+          </div>
+          <div className="radarDetail">
+            <div className="radarDetailHead">
+              <span>
+                <i style={{ background: paint(inspectIdx) }} />
+                {inspectReport.agent}
+              </span>
+              <a href={'#runs/' + inspectReport.id}>运行详情 ↗</a>
             </div>
-          ))}
+            <div className="radarGrid">
+              {axes.map((ax, ai) => (
+                <button
+                  key={ax.id}
+                  type="button"
+                  className={'radarCell ' + (activeAxisIdx === ai ? 'on' : '')}
+                  onMouseEnter={() => setHoverAxis(ai)}
+                  onMouseLeave={() => setHoverAxis(null)}
+                  onClick={() => setPinnedAxis((p) => (p === ai ? null : ai))}
+                >
+                  <span>{ax.rawLabel}</span>
+                  <b>{fmtVal(ax.vals[inspectIdx], ax.unit)}</b>
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
     </section>
