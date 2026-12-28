@@ -20,7 +20,13 @@ class Timing:
         self.last = None
         self.model = None
         self.cost = None
+        self.server = {}
         self.persist("request")
+
+    def reset_clock(self):
+        """Reset request timer right before inference send, excluding local setup/auth."""
+        if self.first is None:
+            self.started = time.perf_counter()
 
     def persist(self, phase):
         if not self.live:
@@ -40,13 +46,20 @@ class Timing:
         )
 
     def delta(self, text):
-        if text and text.strip():
-            self.last = (time.perf_counter() - self.started) * 1000
+        if not text:
+            return
+        now = (time.perf_counter() - self.started) * 1000
+        if self.first is None:
+            if not text.strip():
+                return
+            self.first = now
+            self.last = now
             self.characters += len(text)
-            if self.first is None:
-                self.first = self.last
-                self.persist("stream")
-            elif time.monotonic() - self.written > 0.4:
+            self.persist("stream")
+        else:
+            self.last = now
+            self.characters += len(text)
+            if time.monotonic() - self.written > 0.6:
                 self.persist("stream")
 
     def finish(self, usage):
@@ -176,6 +189,7 @@ async def codex_stream(prompt, model, timing, configured=False):
                 thread = await call("thread/start", args, 3)
                 timing.model = thread.get("model")
                 thread_id = thread["thread"]["id"]
+                timing.reset_clock()
                 await send(
                     "turn/start",
                     dict(
@@ -186,7 +200,7 @@ async def codex_stream(prompt, model, timing, configured=False):
                     4,
                 )
                 usage = None
-                answer = None
+                answers = []
                 while True:
                     event = await receive()
                     typ = event.get("method")
@@ -196,17 +210,25 @@ async def codex_stream(prompt, model, timing, configured=False):
                     if typ == "item/agentMessage/delta":
                         timing.delta(p.get("delta"))
                     if typ == "thread/tokenUsage/updated":
-                        u = p["tokenUsage"]["total"]
-                        usage = (u["inputTokens"], u["outputTokens"], u.get("cachedInputTokens", 0))
-                    if typ == "item/completed" and p["item"]["type"] == "agentMessage":
-                        answer = p["item"]["text"]
+                        u = (p.get("tokenUsage") or {}).get("total") or {}
+                        if u.get("inputTokens") is not None and u.get("outputTokens") is not None:
+                            usage = (
+                                int(u["inputTokens"]),
+                                int(u["outputTokens"]),
+                                int(u.get("cachedInputTokens") or 0),
+                            )
+                    if (
+                        typ == "item/completed"
+                        and (p.get("item") or {}).get("type") == "agentMessage"
+                    ):
+                        answers.append(p["item"].get("text") or "")
                     if typ == "turn/completed":
-                        if answer is None or p["turn"]["status"] != "completed":
+                        if not answers or p["turn"]["status"] != "completed":
                             err = p["turn"].get("error") or {}
                             if "usage limit" in err.get("message", "").lower():
                                 raise RuntimeError("Codex 套餐用量已达上限，请等待刷新")
                             raise RuntimeError("Codex 生成中断，请检查套餐、网络或模型")
-                        return answer, usage
+                        return "\n".join(answers), usage
         finally:
             if proc.returncode is None:
                 proc.terminate()
@@ -217,54 +239,88 @@ async def codex_stream(prompt, model, timing, configured=False):
                     await proc.wait()
 
 
-async def compatible(prompt, model, timing, credentials=None):
+async def compatible(prompt, model, timing, credentials=None, inference=None, client=None):
     """The operator chooses the endpoint when launching the service. No credentials in jobs."""
     base, key = credentials or (os.getenv("THESEUS_API_BASE", ""), os.getenv("THESEUS_API_KEY", ""))
     base = base.rstrip("/")
     url = httpx.URL(base)
-    if not url.host or (
-        url.scheme != "https"
-        and not (url.scheme == "http" and url.host in ("127.0.0.1", "localhost", "::1"))
+    if (
+        not url.host
+        or url.userinfo
+        or url.query
+        or url.fragment
+        or (
+            url.scheme != "https"
+            and not (url.scheme == "http" and url.host in ("127.0.0.1", "localhost", "::1"))
+        )
     ):
         raise ValueError("请设置 THESEUS_API_BASE 为 HTTPS 或本机 HTTP 的 /v1 地址")
     headers = {}
     if key:
         headers["Authorization"] = "Bearer " + key
-    async with httpx.AsyncClient(
-        timeout=150, trust_env=url.host not in ("127.0.0.1", "localhost", "::1")
-    ) as client:
-        async with client.stream(
+    body = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "stream": True,
+        "stream_options": {"include_usage": True},
+    }
+    if isinstance(inference, dict):
+        if inference.get("temperature") is not None:
+            body["temperature"] = inference["temperature"]
+        if inference.get("num_predict") is not None:
+            body["max_tokens"] = inference["num_predict"]
+        if inference.get("seed") is not None:
+            body["seed"] = inference["seed"]
+
+    async def _run(http):
+        timing.reset_clock()
+        async with http.stream(
             "POST",
             base + "/chat/completions",
             headers=headers,
-            json={
-                "model": model,
-                "messages": [{"role": "user", "content": prompt}],
-                "stream": True,
-                "stream_options": {"include_usage": True},
-            },
+            json=body,
         ) as r:
             if not r.is_success:
                 raise RuntimeError(f"兼容模型请求失败 HTTP {r.status_code}")
             parts = []
             usage = None
+            done = False
             async for line in r.aiter_lines():
                 if not line.startswith("data:"):
                     continue
-                if line[5:].strip() == "[DONE]" and parts:
-                    return "".join(parts), usage
-                event = json.loads(line[5:])
-                timing.model = event.get("model") or model
+                payload = line[5:].strip()
+                if not payload:
+                    continue
+                if payload == "[DONE]":
+                    done = True
+                    break
+                event = json.loads(payload)
+                timing.model = event.get("model") or timing.model or model
                 u = event.get("usage")
-                if u:
-                    usage = (
-                        u["prompt_tokens"],
-                        u["completion_tokens"],
-                        (u.get("prompt_tokens_details") or {}).get("cached_tokens", 0),
-                    )
+                if (
+                    isinstance(u, dict)
+                    and u.get("prompt_tokens") is not None
+                    and u.get("completion_tokens") is not None
+                ):
+                    cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+                    usage = (int(u["prompt_tokens"]), int(u["completion_tokens"]), int(cached))
                 for c in event.get("choices") or []:
-                    content = c.get("delta", {}).get("content")
-                    if content and not c.get("index"):
+                    if c.get("index"):
+                        continue
+                    if c.get("finish_reason"):
+                        timing.server["done_reason"] = c["finish_reason"]
+                    delta = c.get("delta") or {}
+                    content = delta.get("content")
+                    if content:
                         timing.delta(content)
                         parts.append(content)
-    raise ValueError("未收到完整流式回答")
+            if done and parts:
+                return "".join(parts), usage
+            raise ValueError("未收到完整流式回答")
+
+    if client is not None:
+        return await _run(client)
+    async with httpx.AsyncClient(
+        timeout=150, trust_env=url.host not in ("127.0.0.1", "localhost", "::1")
+    ) as local:
+        return await _run(local)

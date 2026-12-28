@@ -401,3 +401,172 @@
     padding-bottom: 3px;
   }
 }
+
+
+/* Top-bar Agent vs Model Mode Switcher & Sidebar Harbor status */
+.topSwitcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #f1f3fa;
+  border: 1px solid #e2e6f3;
+}
+.topSwitcher a {
+  padding: 5px 11px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #4f5670;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+.topSwitcher a:hover {
+  color: #1f2440;
+  background: rgba(255, 255, 255, 0.7);
+}
+.topSwitcher a.on {
+  background: #5358ea;
+  color: #fff;
+  box-shadow: 0 1px 4px rgba(83, 88, 234, 0.28);
+}
+aside {
+  overflow-y: auto;
+}
+.side-bottom {
+  position: sticky;
+  bottom: 0;
+  background: inherit;
+  padding-top: 8px;
+}
+.side-bottom a.engine {
+  text-decoration: none;
+  color: inherit;
+}
+.engine i.warn {
+  background: #e55b70 !important;
+}
+.engine i.busy {
+  background: #e89535 !important;
+}
+
+/* Upgraded 7-KPI Cards with explicit agent labels */
+.coreKpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+}
+.kpiCard {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kpiRows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.kpiRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.kpiName {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #535b77;
+  font-size: 12px;
+}
+.kpiName i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.kpiVal {
+  white-space: nowrap;
+}
+
+/* Interactive Radar & Pareto Charts */
+.radarWrap {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 16px 16px;
+  flex-wrap: wrap;
+}
+.radarSvg {
+  width: 280px;
+  max-width: 100%;
+  height: auto;
+  flex: 1 1 240px;
+}
+.radarLegend {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 140px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.radarRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.radarRow.active {
+  background: #f1f3fd;
+}
+.radarRow i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.radarRow span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.paretoWrap {
+  padding: 8px 16px 14px;
+}
+.paretoSvg {
+  width: 100%;
+  height: auto;
+  max-height: 250px;
+}
+.paretoFoot {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #5a617a;
+}
+.paretoFoot i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.stickyRuler,
+.stickyAxis {
+  border-bottom: 1px solid #edf0f7;
+  padding: 0 16px 6px;
+  margin-bottom: 6px;
+}

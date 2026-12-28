@@ -212,12 +212,8 @@ async def calculate(rubric, case, config):
                 + json.dumps(ref, ensure_ascii=False)
             )
             response, usage = await infer(config, prompt)
-            fence = chr(96) * 3
-            score, reason = parse_judgment(
-                json.loads(
-                    response.strip().removeprefix(fence + "json").removesuffix(fence).strip()
-                )
-            )
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", response.strip(), flags=re.I)
+            score, reason = parse_judgment(json.loads(cleaned))
         elif k == "python":
             score, reason = parse_judgment(await asyncio.to_thread(sandbox, c.value, case))
         elif k in ("latency", "tokens", "citation", "reward"):
@@ -227,9 +223,9 @@ async def calculate(rubric, case, config):
             if k in ("tokens", "latency"):
                 score = float(value <= int(c.value))
             elif k == "citation":
-                score = value / 100
+                score = min(1.0, max(0.0, value / 100))
             else:
-                score = min(1, max(0, value))
+                score = min(1.0, max(0.0, value))
             reason = "观测值 " + str(round(value, 4))
         else:
             expected = c.value or case["expected"]
@@ -265,7 +261,7 @@ async def preview(body: Preview):
         return await calculate(
             body.rubric, body.model_dump(exclude={"rubric", "provider", "model", "allow"}), body
         )
-    except (TimeoutError, RuntimeError) as e:
+    except (TimeoutError, RuntimeError, json.JSONDecodeError) as e:
         raise ValueError("评分失败 · " + str(e)[:200]) from e
 
 
@@ -416,8 +412,19 @@ async def work(folder):
                     for t in graded
                     if not t["passed"]
                 ]
+                opt_cfg = (
+                    config
+                    if config.model or config.provider == "codex-stream"
+                    else Run.model_construct(
+                        **{
+                            **config.model_dump(),
+                            "provider": config.repair,
+                            "model": config.repair_model,
+                        }
+                    )
+                )
                 text, receipt = await infer(
-                    config,
+                    opt_cfg,
                     "根据下列未通过的规则标签和反馈，总结简短通用改进策略。不得给出答案、数字或原文。仅返回改进策略。"
                     + json.dumps([failed_rules, feedback], ensure_ascii=False)[:4000],
                 )
@@ -433,6 +440,11 @@ async def work(folder):
                     source=config.job,
                     provider=config.repair,
                     model=config.repair_model,
+                    connection=baseline.get("connection", ""),
+                    account=baseline.get("account", ""),
+                    browser_id=baseline.get("browser_id", ""),
+                    inference=baseline.get("inference") or engine.Inference(),
+                    raw=bool(baseline.get("raw", False)),
                     parallel=baseline["parallel"],
                     samples=baseline["samples"],
                     runtime=baseline.get("runtime", ""),

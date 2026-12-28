@@ -2,12 +2,14 @@ import { useState, useEffect } from 'react'
 import { Activity, BarChart3, Rows3, ScatterChart, CircleStop } from 'lucide-react'
 import { active, Run, api, dur, labels, pc, message } from './types'
 import { Button, Picker, Badge, Empty, Warning } from './ui'
+import { ParetoChart, RadarCompare } from './vizAdvanced'
 import './charts.css'
 
 export const paint = (i: number) =>
   ['#5358ea', '#079e86', '#e89535', '#d95179', '#227bb4', '#8b54cd', '#789922', '#ac6b46'][i] ||
   'hsl(' + Math.round((i * 137.507) % 360) + ' 55% 47%)'
-const fmt = (n: number) => n.toLocaleString('zh-CN', { maximumFractionDigits: n > 1 ? 2 : 7 })
+const fmt = (n: number) =>
+  n.toLocaleString('zh-CN', { maximumFractionDigits: Math.abs(n) > 1 ? 2 : 7 })
 const modeName = (r: Run) =>
   r.mode === 'direct'
     ? r.raw
@@ -16,7 +18,7 @@ const modeName = (r: Run) =>
     : r.mode === 'fixed'
       ? '固定 Agent'
       : 'Agent 评测'
-type D = { id: string; label: string; unit: string }
+type D = { id: string; label: string; unit: string; direction?: number }
 type R = {
   id: string
   agent: string
@@ -31,27 +33,33 @@ type R = {
 }
 const phaseNames: Record<string, string> = { request: '等待首段', stream: '生成中', verify: '已返回' }
 export function ProcessChart({ runs, refresh }: { runs: Run[]; refresh: () => void }) {
-  const [now, update] = useState(Date.now() / 1000),
-    [busy, setBusy] = useState(false),
-    [err, fail] = useState('')
+  const [now, update] = useState(Date.now() / 1000)
+  const [busy, setBusy] = useState(false)
+  const [err, fail] = useState('')
   const live = runs.filter(active)
+  const start = runs.length ? Math.min(...runs.map((r) => r.created)) : 0
+  const end = runs.length ? Math.max(...runs.map((r) => r.ended || now)) : 1
+  const absSpan = Math.max(1, end - start)
+  const [relative, setRelative] = useState(() => !live.length && absSpan > 900)
   useEffect(() => {
     if (!live.length) return
     const t = setInterval(() => update(Date.now() / 1000), 500)
     return () => clearInterval(t)
   }, [live.length])
   if (!runs.length) return null
-  const start = Math.min(...runs.map((r) => r.created))
-  const end = Math.max(...runs.map((r) => r.ended || now)),
-    span = Math.max(1, end - start)
-  const count = runs.reduce((n, r) => n + r.count, 0),
-    total = runs.reduce((n, r) => n + r.total, 0)
-  const passed = runs.reduce((n, r) => n + r.counts.pass, 0),
-    bad = runs.reduce((n, r) => n + r.counts.fail, 0),
-    errors = count - passed - bad
-  const running = live.filter((r) => r.status === 'running').length,
-    queued = live.filter((r) => r.status === 'queued').length
-  const width = (n: number) => Math.min(100, (100 * n) / total) + '%'
+  const relSpan = Math.max(
+    1,
+    ...runs.map((r) => Math.max(0.1, (r.ended ?? now) - (r.started ?? r.created))),
+  )
+  const span = relative ? relSpan : absSpan
+  const count = runs.reduce((n, r) => n + r.count, 0)
+  const total = runs.reduce((n, r) => n + r.total, 0)
+  const passed = runs.reduce((n, r) => n + r.counts.pass, 0)
+  const bad = runs.reduce((n, r) => n + r.counts.fail, 0)
+  const errors = Math.max(0, count - passed - bad)
+  const running = live.filter((r) => r.status === 'running').length
+  const queued = live.filter((r) => r.status === 'queued').length
+  const width = (n: number) => (total > 0 ? Math.min(100, (100 * n) / total) : 0) + '%'
   async function stop() {
     setBusy(true)
     try {
@@ -71,6 +79,16 @@ export function ProcessChart({ runs, refresh }: { runs: Run[]; refresh: () => vo
           {live.length ? '实时执行' : '执行时间线'}
         </h2>
         <div className="actions wrap">
+          {runs.length > 1 && (
+            <div className="tabs">
+              <button className={!relative ? 'chosen' : ''} onClick={() => setRelative(false)}>
+                绝对时间轴
+              </button>
+              <button className={relative ? 'chosen' : ''} onClick={() => setRelative(true)}>
+                对齐耗时
+              </button>
+            </div>
+          )}
           {live.length > 0 && (
             <>
               <span className="progressNow">
@@ -83,7 +101,8 @@ export function ProcessChart({ runs, refresh }: { runs: Run[]; refresh: () => vo
             </>
           )}
           <small>
-            {runs.length} 组 · {count} / {total} 次试验 · 总跨度 {dur(span)}
+            {runs.length} 组 · {count} / {total} 次试验 · {relative ? '最长耗时' : '总跨度'}{' '}
+            {dur(span)}
           </small>
         </div>
       </div>
@@ -98,7 +117,7 @@ export function ProcessChart({ runs, refresh }: { runs: Run[]; refresh: () => vo
           ))}
         </div>
         <div className="chartLegend">
-          {['通过 ' + passed, '未通过 ' + bad, '异常 ' + errors, '未完成 ' + (total - count)].map(
+          {['通过 ' + passed, '未通过 ' + bad, '异常 ' + errors, '未完成 ' + Math.max(0, total - count)].map(
             (v, i) => (
               <small key={v}>
                 <i style={{ background: ['#19ad88', '#f5aa52', '#e55b70', '#dce1ed'][i] }} />
@@ -106,13 +125,22 @@ export function ProcessChart({ runs, refresh }: { runs: Run[]; refresh: () => vo
               </small>
             ),
           )}
-          <b>{pc(count / total)} 完成</b>
+          <b>{total > 0 ? pc(count / total) : '—'} 完成</b>
+        </div>
+        <div className="timeLine ruler stickyRuler">
+          <span>{relative ? '按启动对齐' : '灰色为队列等待'}</span>
+          <div>
+            {[0, 0.25, 0.5, 0.75, 1].map((frac) => (
+              <small key={frac}>{dur(frac * span)}</small>
+            ))}
+          </div>
         </div>
         <div className="chartScroll">
           <div className="timeRows">
             {runs.map((r, i) => {
-              const ended = r.ended ?? now,
-                from = r.started ?? ended
+              const ended = r.ended ?? now
+              const from = r.started ?? ended
+              const runDur = Math.max(0, ended - from)
               const note = r.live
                 ?.map(
                   (s) =>
@@ -130,27 +158,29 @@ export function ProcessChart({ runs, refresh }: { runs: Run[]; refresh: () => vo
                   </a>
                   <div
                     className="range"
-                    title={'等待 ' + dur(from - r.created) + ' · 运行 ' + dur(ended - from)}
+                    title={'等待 ' + dur(Math.max(0, from - r.created)) + ' · 运行 ' + dur(runDur)}
                   >
-                    <span
-                      style={{
-                        left: (100 * (r.created - start)) / span + '%',
-                        width: Math.max(0, (100 * (from - r.created)) / span) + '%',
-                      }}
-                    />
+                    {!relative && (
+                      <span
+                        style={{
+                          left: (100 * (r.created - start)) / span + '%',
+                          width: Math.max(0, (100 * (from - r.created)) / span) + '%',
+                        }}
+                      />
+                    )}
                     {r.started && (
                       <span
                         className={active(r) ? 'moving' : ''}
                         style={{
                           backgroundColor: paint(i),
-                          left: (100 * (from - start)) / span + '%',
-                          width: Math.max(0.3, (100 * (ended - from)) / span) + '%',
+                          left: relative ? '0%' : (100 * (from - start)) / span + '%',
+                          width: Math.max(0.5, (100 * runDur) / span) + '%',
                         }}
                       />
                     )}
                   </div>
                   <small>
-                    {r.count}/{r.total} · {dur(Math.max(0, ended - from))}
+                    {r.count}/{r.total} · {dur(runDur)}
                   </small>
                   <Badge status={r.status} />
                   {active(r) && (
@@ -161,14 +191,6 @@ export function ProcessChart({ runs, refresh }: { runs: Run[]; refresh: () => vo
                 </div>
               )
             })}
-            <div className="timeLine ruler">
-              <span>灰色为队列等待</span>
-              <div>
-                {[0, 0.25, 0.5, 0.75, 1].map((frac) => (
-                  <small key={frac}>{dur(frac * span)}</small>
-                ))}
-              </div>
-            </div>
           </div>
         </div>
       </div>
@@ -184,12 +206,14 @@ function Distribution({ reports, defs }: { reports: R[]; defs: D[] }) {
   const data = reports.map((r) =>
     r.rows
       .map((t) => ({ task: t.task, v: t.values[current.id] }))
-      .filter((t): t is { task: string; v: number } => t.v != null),
+      .filter((t): t is { task: string; v: number } => t.v != null && Number.isFinite(t.v)),
   )
-  const xMax =
-    data.reduce((m, a) => a.reduce((n, x) => Math.max(n, x.v), m), current.unit === '%' ? 100 : 0) || 1
-  const xMin = data.reduce((m, a) => a.reduce((n, x) => Math.min(n, x.v), m), 0)
-  const pos = (n: number) => (100 * (n - xMin)) / (xMax - xMin) + '%'
+  const flat = data.flatMap((a) => a.map((x) => x.v))
+  const rawMin = flat.length ? Math.min(...flat) : 0
+  const rawMax = flat.length ? Math.max(...flat) : 1
+  const xMin = current.unit === '%' ? 0 : rawMin === rawMax ? Math.max(0, rawMin * 0.9) : rawMin
+  const xMax = current.unit === '%' ? 100 : rawMax === xMin ? xMin + 1 : rawMax
+  const pos = (n: number) => 2 + (96 * (n - xMin)) / Math.max(1e-9, xMax - xMin) + '%'
   return (
     <section className="card">
       <div className="card-head wrap">
@@ -204,30 +228,35 @@ function Distribution({ reports, defs }: { reports: R[]; defs: D[] }) {
           set={pick}
         />
       </div>
-      <div className="vizList">
-        {reports.map((r, i) => (
-          <div key={r.id} className="vizRow">
-            <span title={r.agent}>{r.agent}</span>
-            <div className="stripDots">
-              {data[i].map((p, k) => (
-                <i
-                  key={k}
-                  title={p.task + ' · ' + fmt(p.v) + ' ' + current.unit}
-                  style={{ left: pos(p.v), background: paint(i), top: 7 + (k % 3) * 4 }}
-                />
-              ))}
-            </div>
-            <b>{r.metrics[current.id].value != null ? fmt(r.metrics[current.id].value!) : '—'}</b>
-          </div>
-        ))}
-        <div className="vizRow">
-          <small>{current.unit || '数值'}</small>
-          <div className="between">
-            <small>{fmt(xMin)}</small>
-            <small>{fmt(xMax)}</small>
-          </div>
-          <small>平均</small>
+      <div className="vizRow stickyAxis">
+        <small>{current.unit || '数值'}</small>
+        <div className="between">
+          <small>{fmt(xMin)}</small>
+          <small>{fmt(xMax)}</small>
         </div>
+        <small>平均</small>
+      </div>
+      <div className="vizList">
+        {reports.map((r, i) => {
+          const pts = data[i]
+          const step = pts.length > 60 ? Math.ceil(pts.length / 60) : 1
+          const shown = step > 1 ? pts.filter((_, idx) => idx % step === 0) : pts
+          return (
+            <div key={r.id} className="vizRow">
+              <span title={r.agent}>{r.agent}</span>
+              <div className="stripDots">
+                {shown.map((p, k) => (
+                  <i
+                    key={k}
+                    title={p.task + ' · ' + fmt(p.v) + ' ' + current.unit}
+                    style={{ left: pos(p.v), background: paint(i), top: 7 + (k % 3) * 4 }}
+                  />
+                ))}
+              </div>
+              <b>{r.metrics[current.id]?.value != null ? fmt(r.metrics[current.id].value!) : '—'}</b>
+            </div>
+          )
+        })}
       </div>
     </section>
   )
@@ -236,17 +265,16 @@ function Breakdown({ reports }: { reports: R[] }) {
   const [kind, set] = useState('time')
   const fields = kind === 'time' ? ['ttft', 'latency'] : ['input', 'output']
   const values = reports.map((r) => {
-    const a = r.metrics[fields[0]].value,
-      b = r.metrics[fields[1]].value
+    const a = r.metrics[fields[0]]?.value ?? null
+    const b = r.metrics[fields[1]]?.value ?? null
     if (kind === 'time') {
-      const paired = r.rows.filter((v) => v.values.latency != null && v.values.ttft != null)
-      if (paired.length && paired.length === r.metrics.latency.n)
-        return [a ?? 0, b == null ? 0 : Math.max(0, b - (a ?? 0)), b]
+      if (a != null && b != null) return [a, Math.max(0, b - a), b]
       return [null, null, b]
     }
-    return [a, b, a == null || b == null ? null : a + b]
+    const tot = r.metrics.tokens?.value ?? null
+    return [a, b, a != null && b != null ? a + b : tot]
   })
-  const max = Math.max(1, ...values.map((v) => v[2] || 0))
+  const max = Math.max(1e-7, ...values.map((v) => v[2] || 0))
   return (
     <section className="card">
       <div className="card-head wrap">
@@ -329,6 +357,7 @@ export function VisualResults({
     (n, m) => Object.values(m).reduce((x, v) => Math.max(x, Math.abs(v)), n),
     selected.unit === '%' ? 100 : 1e-7,
   )
+  const lowerBetter = selected.direction === -1
   return (
     <>
       {truncations > 0 && (
@@ -336,6 +365,10 @@ export function VisualResults({
           {truncations} 次输出触及生成上限。判分以实际返回内容为准，建议增加输出预算后复核。
         </div>
       )}
+      <div className="twinCharts">
+        <RadarCompare reports={reports} paint={paint} />
+        <ParetoChart reports={reports} paint={paint} />
+      </div>
       <div className="twinCharts">
         <Breakdown reports={reports} />
         <Distribution reports={reports} defs={definitions} />
@@ -347,7 +380,10 @@ export function VisualResults({
             逐题热力图
           </h2>
           <div className="actions wrap">
-            <small>深色表示数值更大 · {selected.unit || '均值'}</small>
+            <small>
+              {lowerBetter ? '越低越优（浅绿更佳 · 琥珀偏高）' : '越高越优（深色更佳）'} ·{' '}
+              {selected.unit || '均值'}
+            </small>
             <Picker
               label="热图指标"
               value={selected.id}
@@ -375,6 +411,19 @@ export function VisualResults({
                   <td>{lookup.get(id) || id}</td>
                   {reports.map((r, i) => {
                     const value = values[i][id]
+                    const ratio = value == null ? 0 : Math.min(1, Math.abs(value) / max)
+                    const bg = lowerBetter
+                      ? ratio <= 0.35
+                        ? 'rgba(25,173,136,' + (0.12 + (0.35 - ratio) * 0.6) + ')'
+                        : 'rgba(232,126,53,' + (0.1 + ratio * 0.68) + ')'
+                      : 'rgba(74,81,225,' + (0.055 + 0.79 * ratio) + ')'
+                    const fg = lowerBetter
+                      ? ratio > 0.72
+                        ? 'white'
+                        : '#3d3326'
+                      : ratio > 0.62
+                        ? 'white'
+                        : '#373a6e'
                     return (
                       <td key={r.id}>
                         {value == null ? (
@@ -382,11 +431,7 @@ export function VisualResults({
                         ) : (
                           <a
                             href={'#runs/' + r.id}
-                            style={{
-                              background:
-                                'rgba(74,81,225,' + (0.055 + (0.79 * Math.abs(value)) / max) + ')',
-                              color: Math.abs(value) / max > 0.62 ? 'white' : '#373a6e',
-                            }}
+                            style={{ background: bg, color: fg }}
                             title={r.agent + ' · ' + id}
                           >
                             {fmt(value)}

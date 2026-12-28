@@ -30,7 +30,8 @@ def work(job, batched=False):
         return (folder / "stop").exists()
 
     try:
-        lock_path = folder / "worker.lock" if batched else queue_path(folder, spec)
+        is_direct = spec.get("mode") == "direct"
+        lock_path = (folder / "worker.lock") if (batched or is_direct) else queue_path(folder, spec)
         with lock_path.open("a") as lock:
             while not stop():
                 try:
@@ -42,7 +43,7 @@ def work(job, batched=False):
                 change("cancelled", ended=time.time())
                 return
             change("preparing", started=time.time())
-            if spec.get("mode") == "direct":
+            if is_direct:
                 from .direct import execute
 
                 change("running", engine="model-api")
@@ -69,7 +70,13 @@ def work(job, batched=False):
                 THESEUS_ACCOUNT=spec["account"],
                 THESEUS_ANSWERS=str(folder / "answers.json"),
             )
-            agent = provider if provider in ("oracle", "nop") else "theseus.agent:WorkbenchAgent"
+            if provider == "harbor":
+                agent = spec.get("harbor_agent") or "oracle"
+            elif provider in ("oracle", "nop"):
+                agent = provider
+            else:
+                agent = "theseus.agent:WorkbenchAgent"
+            env_name = spec.get("harbor_env") or "docker"
             args = [
                 str(Path(sys.executable).with_name("harbor")),
                 "run",
@@ -80,38 +87,51 @@ def work(job, batched=False):
                 "--job-name",
                 job,
                 "-e",
-                "docker",
+                env_name,
                 "-a",
                 agent,
-                "--no-force-build",
+                "--force-build" if spec.get("force_build") else "--no-force-build",
                 "-k",
                 str(spec["samples"]),
                 "-n",
                 str(spec["parallel"]),
                 "-r",
                 "0",
-                "--delete",
+                "--no-delete" if spec.get("keep_container") else "--delete",
                 "-y",
             ]
+            if provider == "harbor":
+                if spec.get("model"):
+                    args.extend(["-m", spec["model"]])
+                for k, v in (spec.get("agent_kwargs") or {}).items():
+                    args.extend(["--ak", f"{k}={v}"])
+                for k, v in (spec.get("env_kwargs") or {}).items():
+                    args.extend(["--ek", f"{k}={v}"])
+                tm = spec.get("timeout_multiplier", 1.0)
+                if tm and tm != 1.0:
+                    args.extend(["--timeout-multiplier", str(tm)])
             apply_runtime(folder, spec, env, args)
+            effective_backend = args[args.index("-e") + 1]
             change(
                 "running",
                 harbor=version("harbor"),
-                harbor_revision=upstream.status()["active"].get("sha")
-                if Path(sys.executable) == upstream.selected()
-                else None,
-                image=image_id(env)
-                if spec.get("runtime_info", {}).get("backend", "docker") == "docker"
-                else "",
+                harbor_revision=upstream.current_revision(),
+                image=image_id(env) if effective_backend == "docker" else "",
             )
             proc = subprocess.Popen(args, cwd=ROOT, env=env, start_new_session=True)
             while proc.poll() is None:
                 if stop():
-                    os.killpg(proc.pid, signal.SIGINT)
+                    try:
+                        os.killpg(proc.pid, signal.SIGINT)
+                    except ProcessLookupError:
+                        break
                     try:
                         proc.wait(timeout=35)
                     except subprocess.TimeoutExpired:
-                        os.killpg(proc.pid, signal.SIGKILL)
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
                         proc.wait()
                     break
                 time.sleep(0.4)

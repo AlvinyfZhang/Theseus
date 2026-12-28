@@ -22,8 +22,11 @@ import './metrics.css'
 
 type Price = { input: number; output: number; cached?: number | null }
 type Config = {
+  _uid?: string
   label: string
   provider: string
+  harbor_agent?: string
+  harbor_env?: string
   model: string
   instruction: string
   runtime: string
@@ -159,12 +162,14 @@ function AgentEditor({
   accounts,
   saved,
   save,
+  harborCaps,
 }: {
   a: Config
   change: (a: Config) => void
   accounts: Account[]
   saved: Config[]
   save: () => void
+  harborCaps?: { agents: string[]; environments: string[] }
 }) {
   const [models, setModels] = useState<Record<string, string>>({}),
     [err, setErr] = useState('')
@@ -217,12 +222,40 @@ function AgentEditor({
           change({
             ...a,
             provider,
+            harbor_agent: provider === 'harbor' ? a.harbor_agent || 'claude-code' : '',
+            harbor_env: provider === 'harbor' ? a.harbor_env || 'docker' : '',
             runtime: provider === 'service' ? '' : a.runtime,
             model: '',
             account: provider === 'chatgpt' ? available[0]?.id || '' : '',
           })
         }
       />
+      {a.provider === 'harbor' && (
+        <div className="split">
+          <Picker
+            label="Harbor 内置 Agent"
+            value={a.harbor_agent || 'claude-code'}
+            set={(harbor_agent) => change({ ...a, harbor_agent })}
+            options={Object.fromEntries(
+              (harborCaps?.agents?.length
+                ? harborCaps.agents
+                : ['claude-code', 'codex', 'openhands', 'aider', 'terminus-2', 'gemini-cli', 'oracle', 'nop']
+              ).map((x) => [x, x]),
+            )}
+          />
+          <Picker
+            label="Harbor 沙箱环境"
+            value={a.harbor_env || 'docker'}
+            set={(harbor_env) => change({ ...a, harbor_env })}
+            options={Object.fromEntries(
+              (harborCaps?.environments?.length
+                ? harborCaps.environments
+                : ['docker', 'daytona', 'modal', 'e2b', 'gke', 'podman']
+              ).map((x) => [x, x]),
+            )}
+          />
+        </div>
+      )}
       {isPlan ? (
         available.length ? (
           <>
@@ -300,7 +333,10 @@ export function MatrixModal({
 }) {
   const base = preset?.base,
     table = base?.cases || tasks
-  const [agents, setAgents] = useState(templates.slice(0, multi ? 2 : 1))
+  const [agents, setAgents] = useState<Config[]>(() =>
+    templates.slice(0, multi ? 2 : 1).map((t, idx) => ({ ...t, _uid: 'init-' + idx })),
+  )
+  const [harborCaps, setHarborCaps] = useState<{ agents: string[]; environments: string[] }>()
   const [saved, setSaved] = useState<Config[]>([]),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
@@ -327,10 +363,14 @@ export function MatrixModal({
     api<Config[]>('agents')
       .then(setSaved)
       .catch((e) => setError(message(e)))
+    api<{ agents: string[]; environments: string[] }>('harbor/capabilities')
+      .then(setHarborCaps)
+      .catch(() => {})
   }, [])
   async function save(a: Config) {
     try {
-      setSaved(await api('agents', a))
+      const { _uid: _, ...clean } = a
+      setSaved(await api('agents', clean))
       setNotice(a.label + ' 已保存')
       setError('')
     } catch (e) {
@@ -342,7 +382,7 @@ export function MatrixModal({
     setError('')
     try {
       const info = await api<{ ids: string[]; group: string }>('matrix', {
-        agents,
+        agents: agents.map(({ _uid: _, ...rest }) => rest),
         tasks: ids,
         name,
         samples,
@@ -373,7 +413,7 @@ export function MatrixModal({
             <input
               type="number"
               min={1}
-              max={10}
+              max={50}
               value={samples || ''}
               onChange={(e) => setSamples(+e.target.value)}
             />
@@ -383,7 +423,7 @@ export function MatrixModal({
             <input
               type="number"
               min={1}
-              max={8}
+              max={32}
               value={parallel || ''}
               onChange={(e) => setParallel(+e.target.value)}
             />
@@ -397,6 +437,7 @@ export function MatrixModal({
                 style={{ width: 88 }}
                 type="number"
                 min={0}
+                max={200}
                 value={concurrency}
                 onChange={(e) => setConcurrency(+e.target.value)}
               />
@@ -432,7 +473,12 @@ export function MatrixModal({
               onClick={() =>
                 setAgents([
                   ...agents,
-                  { ...templates[0], label: 'Agent ' + (agents.length + 1), instruction: '' },
+                  {
+                    ...templates[0],
+                    _uid: 'a-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+                    label: 'Agent ' + (agents.length + 1),
+                    instruction: '',
+                  },
                 ])
               }
             >
@@ -443,7 +489,7 @@ export function MatrixModal({
         </div>
         <div className={multi ? 'compare' : 'stack'}>
           {agents.map((a, i) => (
-            <div className="agentConfig stack" key={i}>
+            <div className="agentConfig stack" key={a._uid || i}>
               <div className="between">
                 <b className="with-icon">
                   <i style={{ background: paint(i) }} />
@@ -457,17 +503,17 @@ export function MatrixModal({
               </div>
               <AgentEditor
                 a={a}
-                change={(a) => edit(i, a)}
+                change={(next) => edit(i, { ...next, _uid: a._uid })}
                 accounts={accounts}
                 saved={saved}
                 save={() => save(a)}
+                harborCaps={harborCaps}
               />
             </div>
           ))}
         </div>
         <small>
-          预设是同一个 Codex 模型的两种指令，可独立替换模型和运行方案。默认首 token
-          数据来自流式入口。所有模型请求与云端运行均可能消耗额度。终端和模拟用户任务可多轮调用。请仅运行可信原生任务。
+          支持 Harbor 全部内置 Agent、本地 CLI、兼容 API 与外部 Agent 服务，可任意增加多组并行评测。请仅运行可信原生任务。
         </small>
         {notice && <div className="note">{notice}</div>}
       </div>
@@ -478,7 +524,19 @@ export function MatrixModal({
         </small>
         <Button
           kind="primary"
-          disabled={busy || !ids.length || !samples || !parallel || !name.trim()}
+          disabled={
+            busy ||
+            !ids.length ||
+            !Number.isInteger(samples) ||
+            samples < 1 ||
+            samples > 50 ||
+            !Number.isInteger(parallel) ||
+            parallel < 1 ||
+            parallel > 32 ||
+            concurrency < 0 ||
+            concurrency > 200 ||
+            !name.trim()
+          }
           onClick={launch}
         >
           {busy ? '创建中…' : '开始评测'}
@@ -500,9 +558,12 @@ const groups = [
   [
     '质量与可靠性',
     'accuracy',
+    'effective_accuracy',
     'answer_recall',
     'unsupported',
     'pass_rate',
+    'effective_pass_rate',
+    'macro_pass_rate',
     'success',
     'mean_reward',
     'error_rate',
@@ -518,12 +579,21 @@ const groups = [
     'citation_recall',
     'citation_precision',
   ],
-  ['速度与延迟', 'ttft', 'ttft95', 'latency', 'p50', 'p95', 'tps', 'cps', 'duration'],
+  ['速度与延迟', 'ttft', 'ttft95', 'decode_tps', 'tpot', 'tps', 'cps', 'latency', 'p50', 'p95', 'duration'],
   ['长度与用量', 'tokens', 'input', 'output', 'cache', 'length', 'calls', 'tools'],
   ['成本与效率', 'cost', 'total_cost', 'per_pass', 'tokens_per_pass'],
 ]
 type Weight = { weight: number; target: number; direction: number }
 type Weights = Record<string, Weight>
+
+function readSavedWeights(): Weights {
+  try {
+    const raw = JSON.parse(localStorage.getItem('theseusWeights') || '{}')
+    return raw && typeof raw === 'object' ? raw : {}
+  } catch {
+    return {}
+  }
+}
 
 function scoreDetails(report: Report, defs: Definition[], weights: Weights) {
   let numerator = 0,
@@ -533,20 +603,28 @@ function scoreDetails(report: Report, defs: Definition[], weights: Weights) {
   for (const def of defs) {
     const cfg = weights[def.id],
       metric = report.metrics[def.id]
-    if (!cfg?.weight || cfg.weight <= 0) continue
-    if (metric.value == null || cfg.target <= 0) {
+    if (!cfg || !Number.isFinite(cfg.weight) || cfg.weight <= 0) continue
+    const direction = cfg.direction ?? def.direction
+    const badTarget =
+      !Number.isFinite(cfg.target) ||
+      cfg.target < 0 ||
+      (cfg.target === 0 && direction !== -1)
+    if (!metric || metric.value == null || !Number.isFinite(metric.value) || badTarget) {
       missed.push(def.label)
       continue
     }
-    const direction = cfg.direction ?? def.direction
     const ratio =
       direction === 0
         ? 1 - Math.abs(metric.value - cfg.target) / cfg.target
         : direction === 1
           ? metric.value / cfg.target
-          : metric.value <= 0
-            ? 1
-            : cfg.target / metric.value
+          : cfg.target === 0
+            ? metric.value <= 0
+              ? 1
+              : 0
+            : metric.value <= 0
+              ? 1
+              : cfg.target / metric.value
     parts[def.id] = Math.min(1, Math.max(0, ratio)) * 100
     numerator += cfg.weight * parts[def.id]
     denominator += cfg.weight
@@ -657,7 +735,7 @@ function exportCsv(data: Analysis) {
         const text = String(x ?? '')
         return (
           '"' +
-          (typeof x === 'string' && /^[\s]*[=+@-]/.test(text) ? "'" : '') +
+          (typeof x === 'string' && /^[\s]*[=+@|-]/.test(text) ? "'" : '') +
           text.replaceAll('"', '""') +
           '"'
         )
@@ -722,25 +800,35 @@ function Checklist({ data, multi }: { data: Analysis; multi: boolean }) {
                   <td colSpan={reports.length + 1}>{g}</td>
                 </tr>
                 {keys.map((k) => {
-                  const d = definitions.find((x) => x.id === k)!
+                  const d = definitions.find((x) => x.id === k)
+                  if (!d) return null
                   const max =
                     d.unit === '%'
                       ? 100
-                      : Math.max(...reports.map((r) => Math.abs(r.metrics[k].value || 0)), 0.000000001)
+                      : Math.max(...reports.map((r) => Math.abs(r.metrics[k]?.value || 0)), 0.000000001)
+                  const dirTag = d.direction === 1 ? ' ↑' : d.direction === -1 ? ' ↓' : ''
                   return (
                     <tr key={k}>
                       <td>
-                        <b>{d.label}</b> <small>{d.unit}</small>
+                        <b>{d.label}</b>{' '}
+                        <small>
+                          {d.unit}
+                          {dirTag}
+                        </small>
                         <div>{d.note}</div>
                       </td>
                       {reports.map((r, i) => {
-                        const { value, n } = r.metrics[k]
+                        const cell = r.metrics[k] || { value: null, n: 0 }
+                        const { value, n } = cell
                         return (
                           <td key={r.id}>
                             {value != null ? (
                               <>
                                 <div className="between">
-                                  <b>{formats(value, d.unit)}</b>
+                                  <b>
+                                    {formats(value, d.unit)}
+                                    {d.unit && d.unit !== '%' ? ' ' + d.unit : ''}
+                                  </b>
                                   <small>n = {n}</small>
                                 </div>
                                 <div className="hbar">
@@ -798,6 +886,9 @@ function Samples({ data }: { data: Analysis }) {
                       'per_pass',
                       'tokens_per_pass',
                       'success',
+                      'effective_accuracy',
+                      'effective_pass_rate',
+                      'macro_pass_rate',
                       'p95',
                       'p50',
                       'ttft95',
@@ -907,8 +998,8 @@ export function MetricsPage({
   }, [id, runs.filter((r) => (multi ? r.group === id : r.id === id)).length])
   const rev = runs
     .filter((r) => ids.includes(r.id))
-    .map((r) => r.status + r.count)
-    .join()
+    .map((r) => r.status + ':' + r.count + ':' + Object.keys(r.reviews || {}).length + ':' + Object.values(r.reviews || {}).map((x) => x.grounding || '').join(''))
+    .join('|')
   const idsKey = ids.join(',')
   useEffect(() => {
     if (!ids.length) {
@@ -926,7 +1017,7 @@ export function MetricsPage({
             ? old
             : {
                 ...defaultWeights(res.definitions),
-                ...JSON.parse(localStorage.getItem('theseusWeights') || '{}'),
+                ...readSavedWeights(),
               },
         )
       })
@@ -1282,28 +1373,43 @@ export function MetricsPage({
               }}
             />
           )}
-          <div className="miniMetrics">
+          <div className="miniMetrics coreKpis">
             {[
-              ['accuracy', '回答准确率'],
-              ['ttft', '首 token 延迟'],
-              ['tokens', '平均 token 消耗'],
-              ['refs', '平均引用资料'],
-            ].map(([key, label], index) => {
-              const Icon = [Activity, Zap, Layers, FileText][index],
-                unit = data.definitions.find((d) => d.id === key)!.unit
+              ['accuracy', '回答准确率', Activity],
+              ['recall', '资料召回率', Layers],
+              ['tps', '回答速度', Zap],
+              ['ttft', '首 token 延迟', Zap],
+              ['tokens', '平均 token 消耗', Coins],
+              ['length', '平均回答长度', FileText],
+              ['refs', '平均引用资料', FileText],
+            ].map(([key, label, IconComp]) => {
+              const idKey = key as string
+              const Icon = IconComp as typeof Activity
+              const def = data.definitions.find((d) => d.id === idKey)
+              const unit = def?.unit || ''
               return (
-                <div className="card" key={key}>
+                <div className="card kpiCard" key={idKey}>
                   <div className="between">
-                    {label}
+                    <span>{label as string}</span>
                     <Icon />
                   </div>
-                  {reports.map((r, i) => (
-                    <div key={r.id}>
-                      <i style={{ background: paint(i) }} />
-                      <strong>{formats(r.metrics[key].value, unit)}</strong>{' '}
-                      <small>{unit !== '%' && unit}</small>
-                    </div>
-                  ))}
+                  <div className="kpiRows">
+                    {reports.slice(0, 8).map((r, i) => (
+                      <div className="kpiRow" key={r.id} title={r.agent}>
+                        <span className="kpiName">
+                          <i style={{ background: paint(i) }} />
+                          {r.agent}
+                        </span>
+                        <span className="kpiVal">
+                          <strong>{formats(r.metrics[idKey]?.value, unit)}</strong>
+                          {unit && unit !== '%' && <small> {unit}</small>}
+                        </span>
+                      </div>
+                    ))}
+                    {reports.length > 8 && (
+                      <small>另有 {reports.length - 8} 组详见下方对比清单</small>
+                    )}
+                  </div>
                 </div>
               )
             })}

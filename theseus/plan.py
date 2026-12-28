@@ -89,6 +89,9 @@ def begin(redirect, account=""):
         for key in list(_pending):
             if _pending[key][0] < now:
                 del _pending[key]
+        if len(_pending) >= 256:
+            oldest = min(_pending, key=lambda k: _pending[k][0])
+            del _pending[oldest]
         _pending[state] = (now + 600, client, nonce, verifier, redirect)
     return AUTH + "/api/accounts/authorize?" + urlencode(params)
 
@@ -142,10 +145,8 @@ def finish(query):
     key = hashlib.sha256(client.encode()).hexdigest()[:16]
     with locked():
         all_profiles = records()
-        if key not in all_profiles:
-            all_profiles[key] = dict(client_id=client)
-            save(ROOT / "accounts.json", all_profiles)
-        p = all_profiles[key]
+        existing = all_profiles.get(key)
+        p = dict(existing) if existing else dict(client_id=client)
         grant = exchange(
             client_id=client,
             grant_type="authorization_code",
@@ -167,6 +168,7 @@ def finish(query):
         first = enabled(p) and not p.get("welcomed")
         if first:
             p["welcomed"] = True
+        all_profiles[key] = p
         save(ROOT / "accounts.json", all_profiles)
         return "welcome" if first else "ok" if enabled(p) else "denied"
 
@@ -258,9 +260,9 @@ async def consume(lines, timing=None):
             if "input_tokens" not in u or "output_tokens" not in u:
                 return "".join(parts), None
             return "".join(parts), (
-                u.get("input_tokens", 0),
-                u.get("output_tokens", 0),
-                (u.get("input_tokens_details") or {}).get("cached_tokens", 0),
+                int(u.get("input_tokens") or 0),
+                int(u.get("output_tokens") or 0),
+                int((u.get("input_tokens_details") or {}).get("cached_tokens") or 0),
             )
         elif typ in ("response.failed", "response.incomplete", "error"):
             err = (event.get("response") or {}).get("error") or event
@@ -270,16 +272,23 @@ async def consume(lines, timing=None):
     raise ValueError("ChatGPT 响应中断，未收到完成事件")
 
 
-async def infer(account, model, prompt, timing=None):
+async def infer(account, model, prompt, timing=None, inference=None, client=None):
     headers = await asyncio.to_thread(token, account)
-    async with httpx.AsyncClient(timeout=150) as client:
-        async with client.stream(
-            "POST",
-            RESOURCE + "/responses",
-            headers=headers,
-            json=dict(
-                model=model, input=[dict(role="user", content=prompt)], store=False, stream=True
-            ),
-        ) as r:
+    body = dict(model=model, input=[dict(role="user", content=prompt)], store=False, stream=True)
+    if isinstance(inference, dict):
+        if inference.get("temperature") is not None:
+            body["temperature"] = inference["temperature"]
+        if inference.get("num_predict") is not None:
+            body["max_output_tokens"] = inference["num_predict"]
+
+    async def _run(http):
+        if timing and hasattr(timing, "reset_clock"):
+            timing.reset_clock()
+        async with http.stream("POST", RESOURCE + "/responses", headers=headers, json=body) as r:
             check_status(r)
             return await consume(r.aiter_lines(), timing)
+
+    if client is not None:
+        return await _run(client)
+    async with httpx.AsyncClient(timeout=150) as local:
+        return await _run(local)

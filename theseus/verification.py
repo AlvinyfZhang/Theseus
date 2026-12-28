@@ -36,9 +36,17 @@ def scores(directory):
     return rewards, json.dumps(rewards, ensure_ascii=False, sort_keys=True)
 
 
+def _primary_reward(rewards):
+    if not isinstance(rewards, dict) or not rewards:
+        return None
+    val = rewards.get("reward", next(iter(rewards.values())) if len(rewards) == 1 else None)
+    return float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else None
+
+
 def evidence(bundle, task, token):
     a, left = scores(root() / (token + "-source"))
     b, right = scores(root() / (token + "-tasks"))
+    nop_rewards, _ = scores(root() / (token + "-nop"))
     actual = tasks.HOME / "imports" / bundle["uid"]
     files = [
         f
@@ -51,7 +59,10 @@ def evidence(bundle, task, token):
         and tasks.digest(target) == task["digest"]
         and tasks.digest(target / "tests") == task["verifier"]
     )
-    matched = bool(unchanged and a and b and a == b and a.get("reward", 0) >= 1)
+    pa = _primary_reward(a)
+    pnop = _primary_reward(nop_rewards)
+    nop_ok = pnop is None or pnop < 1
+    matched = bool(unchanged and a and b and a == b and pa is not None and pa >= 1 and nop_ok)
     reason = "源快照、转换快照及脚本已核对" if unchanged else "原文件有变化或缺失"
     if token.endswith("with-skills") or (bundle["profile"] == "skills" and token != bundle["uid"]):
         reason += "。两端额外注入原包提供的 skills 目录，判分器和解答未改。"
@@ -143,8 +154,22 @@ def start(body: Request):
     if not (Path.home() / ".colima/theseus-verify/docker.sock").is_socket():
         raise ValueError("核验需要已启动的独立 Colima theseus-verify 实例")
     out = root() / ("audit-" + body.uid + ".json")
-    if (read(out, {}) or {}).get("running"):
-        raise ValueError("该批次仍在核验")
+    prior = read(out, {}) or {}
+    if prior.get("running"):
+        import os
+
+        pid = prior.get("pid")
+        alive = False
+        if isinstance(pid, int) and pid > 0:
+            try:
+                os.kill(pid, 0)
+                alive = True
+            except OSError:
+                alive = False
+        elif time.time() - prior.get("started", 0) < 12000:
+            alive = True
+        if alive:
+            raise ValueError("该批次仍在核验")
     save(out, dict(running=True, started=time.time()))
     extension.child("verification", body.uid)
     return dict(message="核验已启动，遇到同版本已有有效正向结果时跳过。只验证含参考解的单步任务。")
@@ -188,7 +213,10 @@ def execute(uid):
                     archive = root() / "archive"
                     archive.mkdir(exist_ok=True)
                     target.rename(archive / (job + "-" + uuid.uuid4().hex[:10]))
-                save(log, dict(running=True, current=job, errors=errors))
+                save(
+                    log,
+                    dict(running=True, pid=__import__("os").getpid(), current=job, errors=errors),
+                )
                 if data["profile"] == "skills" and (taskdir / "environment/skills").is_dir():
                     tmp = root() / "staged" / job
                     if tmp.exists():

@@ -18,8 +18,10 @@ from . import (
     bench,
     engine,
     extension,
+    harbor_bridge,
     importers,
     lab,
+    measurement,
     plan,
     quality,
     restore,
@@ -29,7 +31,7 @@ from . import (
     upstream,
     verification,
 )
-from .tasks import ROOT, Case, catalog, digest, import_cases, read, save
+from .tasks import ROOT, Case, catalog, digest, file_lock, import_cases, read, save
 
 app = FastAPI(
     lifespan=quality.lifespan,
@@ -44,7 +46,10 @@ mutex = threading.Lock()
 @app.middleware("http")
 async def loopback(request: Request, call_next):
     host = request.headers.get("host", "")
-    expected = {f"{name}:{request.scope['server'][1]}" for name in ("127.0.0.1", "localhost")}
+    port = request.scope["server"][1]
+    expected = {f"{name}:{port}" for name in ("127.0.0.1", "localhost")}
+    if port == 80:
+        expected |= {"127.0.0.1", "localhost"}
     if host not in expected:
         return Response(status_code=403)
     if request.method != "GET" and (
@@ -85,13 +90,13 @@ def upstream_info():
 
 
 @app.post("/api/upstream/check")
-def upstream_update():
-    return upstream.check()
+def upstream_update(wait: bool = False):
+    return upstream.check() if wait else upstream.check_async()
 
 
 @app.get("/api/status")
-def status():
-    return runtime.health()
+def status(force: bool = False):
+    return runtime.health(force=force)
 
 
 @app.post("/api/prepare")
@@ -178,14 +183,18 @@ def stop(job: str):
 @app.get("/api/runs/{job}/trials/{trial}")
 def detail(job: str, trial: str):
     payload = engine.trial_detail(job, trial)
-    payload["observation"] = next(
-        (
-            row
-            for row in analysis_api.analyze(analysis_api.Analysis(ids=[job]))["reports"][0]["rows"]
-            if row["id"] == trial
-        ),
-        None,
-    )
+    folder = engine.locate(job)
+    spec = read(folder / "manifest.json", {}) or {}
+    tpath = folder / "jobs" / folder.name / trial
+    raw = read(tpath / "result.json", {}) or {}
+    tinfo = engine.trial_data(tpath, raw)
+    case = next((c for c in spec.get("cases", []) if c["id"] == tinfo["task"]), None)
+    obs = measurement.measurement(tpath, tinfo, case, spec) if case else None
+    if obs is not None:
+        verdict = (read(folder / "reviews.json", {}) or {}).get(trial, {}).get("grounding")
+        if verdict in ("supported", "unsupported"):
+            obs["values"]["unsupported"] = 100 * int(verdict == "unsupported")
+    payload["observation"] = obs
     return payload
 
 
@@ -201,7 +210,7 @@ def review(job: str, trial: str, item: Review):
     folder = engine.locate(job)
     if not any(t["id"] == trial for t in engine.trials(folder)):
         raise ValueError("无此试验")
-    with mutex:
+    with mutex, file_lock("reviews.lock"):
         data = read(folder / "reviews.json", {})
         data[trial] = item.model_dump()
         save(folder / "reviews.json", data)
@@ -211,7 +220,7 @@ def review(job: str, trial: str, item: Review):
 def safe_cell(value):
     return (
         "'" + value
-        if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@"))
+        if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@", "|"))
         else value
     )
 
@@ -313,6 +322,7 @@ def export(job: str, kind: Literal["json", "csv", "jsonl"]):
 
 
 app.include_router(analysis_api.router)
+app.include_router(harbor_bridge.router)
 app.include_router(bench.router)
 for module in (studio, restore, extension, training):
     app.include_router(module.router)

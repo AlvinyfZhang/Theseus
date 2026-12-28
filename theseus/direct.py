@@ -101,7 +101,7 @@ def eligible(task):
     ) and not task.get("documents")
 
 
-async def ollama(prompt, model, timing, raw=False, options=None):
+async def ollama(prompt, model, timing, raw=False, options=None, client=None):
     body = {
         "model": model,
         "stream": True,
@@ -115,8 +115,10 @@ async def ollama(prompt, model, timing, raw=False, options=None):
         body.update(messages=[{"role": "user", "content": prompt}], think=False)
         route = "chat"
     pieces = []
-    async with httpx.AsyncClient(timeout=240, trust_env=False) as client:
-        async with client.stream("POST", OLLAMA + "/api/" + route, json=body) as response:
+
+    async def _run(http):
+        timing.reset_clock()
+        async with http.stream("POST", OLLAMA + "/api/" + route, json=body) as response:
             if not response.is_success:
                 raise RuntimeError(f"Ollama HTTP {response.status_code}，检查模型、内存或推理选项")
             async for line in response.aiter_lines():
@@ -145,37 +147,46 @@ async def ollama(prompt, model, timing, raw=False, options=None):
                         )
                     }
                     usage = (
-                        (msg["prompt_eval_count"], msg["eval_count"], 0)
+                        (int(msg["prompt_eval_count"]), int(msg["eval_count"]), 0)
                         if "prompt_eval_count" in msg and "eval_count" in msg
                         else None
                     )
                     return "".join(pieces), usage
-    raise RuntimeError("Ollama 流中断，未返回结束标记")
+        raise RuntimeError("Ollama 流中断，未返回结束标记")
+
+    if client is not None:
+        return await _run(client)
+    async with httpx.AsyncClient(timeout=240, trust_env=False) as local:
+        return await _run(local)
 
 
-async def call(spec, prompt, clock):
+async def call(spec, prompt, clock, client=None):
     provider = spec["provider"]
+    inf = spec.get("inference")
     if provider == "chatgpt":
         from .plan import infer
 
-        return await infer(spec["account"], spec["model"], prompt, clock)
+        return await infer(spec["account"], spec["model"], prompt, clock, inf, client=client)
     if provider == "ollama":
-        return await ollama(prompt, spec["model"], clock, spec["raw"], spec.get("inference"))
+        return await ollama(prompt, spec["model"], clock, spec["raw"], inf, client=client)
     if provider == "compatible":
         return await compatible(
-            prompt, spec["model"], clock, connection(spec.get("connection", ""))
+            prompt, spec["model"], clock, connection(spec.get("connection", "")), inf, client=client
         )
     raise ValueError("基座直测禁止使用 Agent 适配器")
+
+
+_DEFAULT_CALL = call
 
 
 def stamp():
     return datetime.now(UTC).isoformat()
 
 
-async def one(folder, spec, t):
+async def one(folder, spec, t, *, verified=False, client=None):
     name = t["id"] + "__" + uuid.uuid4().hex[:8]
     path = folder / "jobs" / folder.name / name
-    if tasks.digest(folder / "dataset" / t["id"]) != t["version"]:
+    if not verified and tasks.digest(folder / "dataset" / t["id"]) != t["version"]:
         raise ValueError("任务快照有变动")
     # Serialize only the original task statement. Everything that follows is local grading.
     prompt = t["prompt"]
@@ -192,7 +203,10 @@ async def one(folder, spec, t):
     meter = Timing(path / "agent" / "live.json")
     try:
         async with asyncio.timeout(360):
-            answer, usage = await call(spec, prompt, meter)
+            if client is not None and call is _DEFAULT_CALL:
+                answer, usage = await call(spec, prompt, meter, client=client)
+            else:
+                answer, usage = await call(spec, prompt, meter)
         finished = stamp()
         item = meter.finish(usage)
         item["prompt_sha256"] = hashlib.sha256(prompt.encode()).hexdigest()
@@ -202,6 +216,16 @@ async def one(folder, spec, t):
             data["agent_result"] = dict(
                 n_input_tokens=usage[0], n_output_tokens=usage[1], n_cache_tokens=usage[2]
             )
+        final_metrics = (
+            dict(
+                total_prompt_tokens=usage[0],
+                total_completion_tokens=usage[1],
+                total_cached_tokens=usage[2],
+                total_steps=2,
+            )
+            if usage
+            else dict(total_steps=2)
+        )
         tasks.save(
             path / "agent/trajectory.json",
             {
@@ -209,13 +233,14 @@ async def one(folder, spec, t):
                 "session_id": name,
                 "agent": {
                     "name": "direct-model",
-                    "version": "0.3",
+                    "version": "0.4",
                     "model_name": meter.model or spec["model"],
                 },
                 "steps": [
                     {"step_id": 1, "source": "user", "message": prompt, "timestamp": start},
                     {"step_id": 2, "source": "agent", "message": answer, "timestamp": finished},
                 ],
+                "final_metrics": final_metrics,
             },
         )
         data["agent_execution"] = dict(started_at=start, finished_at=finished)
@@ -246,23 +271,37 @@ async def one(folder, spec, t):
 
 
 async def execute(folder, spec):
+    # Verify each unique task digest once before fanning out across samples.
+    for t in spec["cases"]:
+        if tasks.digest(folder / "dataset" / t["id"]) != t["version"]:
+            raise ValueError(f"任务快照有变动: {t['id']}")
     work = iter(spec["cases"] * spec["samples"])
+    limits = httpx.Limits(
+        max_connections=max(16, spec["parallel"] * 2),
+        max_keepalive_connections=max(8, spec["parallel"]),
+    )
+    trust_env = spec.get("provider") != "ollama"
+    if spec.get("provider") == "compatible":
+        base, _ = connection(spec.get("connection", ""))
+        trust_env = httpx.URL(base).host not in ("127.0.0.1", "localhost", "::1")
 
-    async def loop():
-        for t in work:
+    async with httpx.AsyncClient(timeout=240, trust_env=trust_env, limits=limits) as pool:
+
+        async def loop():
+            for t in work:
+                if (folder / "stop").exists():
+                    break
+                await one(folder, spec, t, verified=True, client=pool)
+
+        active = [
+            asyncio.create_task(loop())
+            for _ in range(min(spec["parallel"], len(spec["cases"]) * spec["samples"]))
+        ]
+        while not all(a.done() for a in active):
             if (folder / "stop").exists():
-                break
-            await one(folder, spec, t)
-
-    active = [
-        asyncio.create_task(loop())
-        for _ in range(min(spec["parallel"], len(spec["cases"]) * spec["samples"]))
-    ]
-    while not all(a.done() for a in active):
-        if (folder / "stop").exists():
-            for a in active:
-                a.cancel()
-            await asyncio.gather(*active, return_exceptions=True)
-            return
-        await asyncio.sleep(0.15)
-    await asyncio.gather(*active)
+                for a in active:
+                    a.cancel()
+                await asyncio.gather(*active, return_exceptions=True)
+                return
+            await asyncio.sleep(0.15)
+        await asyncio.gather(*active)

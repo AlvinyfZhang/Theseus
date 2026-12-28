@@ -128,7 +128,10 @@ def auto_intake():
             )
             if not isinstance(rows, list):
                 rows = [rows]
-            out["records"] = bench.ingest_records(rows)["ids"]
+            ids = []
+            for start_i in range(0, len(rows), 100):
+                ids.extend(bench.ingest_records(rows[start_i : start_i + 100])["ids"])
+            out["records"] = ids
             status = "accepted"
         except (TypeError, AttributeError, ValueError, KeyError, RecursionError) as e:
             out["error"] = str(e)[:240]
@@ -205,6 +208,7 @@ def _launch(record):
             provider=stage,
             tasks=original["tasks"],
             parallel=original["parallel"],
+            runtime=original.get("runtime", ""),
         )
     fields["name"] = flow["name"] + " · " + stage
     # Persist the start intent. A crash during dispatch must not silently bill a second job.
@@ -327,6 +331,12 @@ async def poll():
 
 @asynccontextmanager
 async def lifespan(app):
+    import os
+
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        from . import upstream
+
+        upstream.check_async()
     async with bench.scheduler_lifespan(app):
         task = asyncio.create_task(poll())
         try:
@@ -378,8 +388,12 @@ def train(data: Training):
     vocab = set()
     classes = {}
     test = []
-    for key, examples in rows.items():
-        examples.sort()
+    from random import Random
+
+    rng = Random(42)
+    for key in sorted(rows):
+        examples = sorted(rows[key])
+        rng.shuffle(examples)
         n = max(1, len(examples) // 5)
         test.extend((text, key) for text in examples[:n])
         counts = Counter()
@@ -414,11 +428,21 @@ def overview():
         selected = [rows[k] for k in b["ids"] if k in rows and rows[k].get("batch") == b["id"]]
         reviewed = [r for r in selected if len(r["votes"]) >= 2]
         unanimous = sum(len({v["vote"] for v in row["votes"].values()}) == 1 for row in reviewed)
+        po = unanimous / len(reviewed) if reviewed else None
+        kappa = None
+        if reviewed:
+            vote_counts = Counter(
+                v["vote"] for row in reviewed for v in list(row["votes"].values())[:2]
+            )
+            total_v = sum(vote_counts.values())
+            pe = sum((c / total_v) ** 2 for c in vote_counts.values()) if total_v else 1.0
+            kappa = round((po - pe) / (1 - pe), 4) if pe < 1.0 else (1.0 if po == 1.0 else 0.0)
         batches.append(
             dict(
                 **b,
                 completed=sum(r["status"] in ("approved", "returned") for r in selected),
-                agreement=unanimous / len(reviewed) if reviewed else None,
+                agreement=po,
+                kappa=kappa,
                 reviewed=len(reviewed),
             )
         )

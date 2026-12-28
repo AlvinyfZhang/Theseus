@@ -1103,7 +1103,10 @@ function Training({ device, perform, busy, start }: Context) {
     [reply, show] = useState('')
   const r = runs.find((v) => v.id === id) || runs[0]
   const max = r ? Math.max(0.01, ...r.points.map((p) => p.loss)) : 1
-  const X = (v: number) => ((v - 1) * 500) / Math.max(1, (r?.config.iters || 1) - 1) + 25
+  const minStep = r?.points.length ? Math.min(0, ...r.points.map((p) => p.step)) : 0
+  const maxStep = Math.max(minStep + 1, r?.config.iters || 1, ...(r?.points.map((p) => p.step) || [1]))
+  const X = (v: number) =>
+    25 + Math.min(500, Math.max(0, ((v - minStep) * 500) / Math.max(1, maxStep - minStep)))
   return (
     <>
       <Warning error={error} />

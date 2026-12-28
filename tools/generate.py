@@ -8,6 +8,9 @@ prompt = tok.apply_chat_template(
     [dict(role="user", content=sys.stdin.read())], add_generation_prompt=True, tokenize=True
 )
 text = []
-for r in stream_generate(model, tok, prompt=prompt, max_tokens=int(sys.argv[3])):
-    text.append(r.text)
-print(json.dumps(dict(answer="".join(text), input=r.prompt_tokens, output=r.generation_tokens)))
+last = None
+for last in stream_generate(model, tok, prompt=prompt, max_tokens=int(sys.argv[3])):
+    text.append(last.text)
+in_toks = getattr(last, "prompt_tokens", len(prompt) if isinstance(prompt, list) else 0)
+out_toks = getattr(last, "generation_tokens", 0)
+print(json.dumps(dict(answer="".join(text), input=in_toks, output=out_toks)))

@@ -623,7 +623,11 @@ function Replay({ jobs, overview }: { jobs: Run[]; overview: Overview }) {
               ))}
             </div>
             {!!checkpoint?.step && trace.steps[checkpoint.step - 1] && (
-              <pre>{trace.steps[checkpoint.step - 1].message}</pre>
+              <pre>
+                {typeof trace.steps[checkpoint.step - 1].message === 'string'
+                  ? trace.steps[checkpoint.step - 1].message
+                  : JSON.stringify(trace.steps[checkpoint.step - 1].message, null, 2)}
+              </pre>
             )}
             {trace.current && (
               <details>

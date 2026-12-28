@@ -92,7 +92,13 @@ def reset_memory(profile_id: str):
 
 
 def points(state):
-    return [read(f) for f in sorted(state.glob("[0-9]*.json"), key=lambda f: int(f.stem))]
+    return [
+        read(f)
+        for f in sorted(
+            (f for f in state.glob("*.json") if f.stem.isdigit()),
+            key=lambda f: int(f.stem),
+        )
+    ]
 
 
 def trace_steps(raw):
@@ -107,10 +113,11 @@ def fake_point(raw, n):
         created=None,
         image=None,
         commands=[
-            t["arguments"]["command"]
+            cmd
             for s in steps
             for t in s.get("tool_calls") or []
-            if "command" in t.get("arguments", {})
+            if isinstance(t.get("arguments"), dict)
+            and isinstance((cmd := t["arguments"].get("command")), str)
         ],
     )
 
@@ -300,11 +307,11 @@ def verify(identity: str):
     session = active(identity)
     path = engine.locate(session["job"]) / "dataset" / session["task"] / "tests"
     details(engine.locate(session["job"]), session["task"])
-    session["verified"] = True
-    save(lookup(identity), session)
     cid = session["container"]
     if not (path / "test.sh").exists():
         raise ValueError("原始任务缺少 tests/test.sh")
+    session["verified"] = True
+    save(lookup(identity), session)
     shell(session, "mkdir -p /logs/verifier /tests; rm -f /logs/verifier/reward.{txt,json}", True)
     import shutil
     import tempfile
@@ -341,10 +348,22 @@ def verify(identity: str):
 
 
 class Branch(Prompt):
-    provider: Literal["codex-stream", "codex", "switch-codex", "claude", "compatible"] = (
-        "codex-stream"
-    )
+    provider: Literal[
+        "codex-stream",
+        "codex",
+        "switch-codex",
+        "claude",
+        "compatible",
+        "ollama",
+        "chatgpt",
+        "mlx",
+        "harbor",
+    ] = "codex-stream"
     model: str = Field(default="", max_length=100)
+    harbor_agent: str = Field(default="", max_length=120)
+    harbor_env: str = Field(default="", max_length=40)
+    account: str = Field(default="", max_length=32)
+    connection: str = Field(default="", max_length=64)
 
 
 @router.post("/sessions/{identity}/resume")
@@ -353,9 +372,25 @@ def branch(identity: str, body: Branch):
     if session["verified"]:
         raise ValueError("已载入判分脚本，避免答案泄露，请重新打开干净检查点再分支")
     folder = engine.locate(session["job"])
+    orig = read(folder / "manifest.json", {}) or {}
     cfg = read(target(folder) / "config.json", {})
     profile = cfg.get("selected") or "debug"
     identifier = uuid.uuid4().hex
+    spec = engine.Request(
+        name="检查点续跑 · " + session["task"],
+        provider=body.provider,
+        harbor_agent=body.harbor_agent or orig.get("harbor_agent", ""),
+        harbor_env=body.harbor_env or orig.get("harbor_env", ""),
+        account=body.account or orig.get("account", ""),
+        connection=body.connection or orig.get("connection", ""),
+        model=body.model,
+        source=session["job"],
+        tasks=[session["task"]],
+        runtime=profile,
+        branch=identifier,
+        parallel=1,
+    )
+    engine.validate(spec)
     tag = "theseus-branch:" + identifier
     image = docker(
         "commit",
@@ -367,8 +402,9 @@ def branch(identity: str, body: Branch):
         tag,
     )
     session["state"]["history"] += "\n继续执行：" + body.instruction
+    branch_file = home() / "branches" / (identifier + ".json")
     save(
-        home() / "branches" / (identifier + ".json"),
+        branch_file,
         dict(
             job=session["job"],
             task=session["task"],
@@ -378,17 +414,15 @@ def branch(identity: str, body: Branch):
             initialized=session["initialized"],
         ),
     )
-    spec = engine.Request(
-        name="检查点续跑 · " + session["task"],
-        provider=body.provider,
-        model=body.model,
-        source=session["job"],
-        tasks=[session["task"]],
-        runtime=profile,
-        branch=identifier,
-        parallel=1,
-    )
-    return dict(id=engine.enqueue(spec))
+    try:
+        return dict(id=engine.enqueue(spec))
+    except Exception:
+        branch_file.unlink(missing_ok=True)
+        try:
+            docker("rmi", "-f", tag)
+        except ValueError:
+            pass
+        raise
 
 
 @router.post("/sessions/{identity}/close")

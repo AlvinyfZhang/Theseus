@@ -10,7 +10,7 @@ type Catalog = {
   default_api: boolean
   max_targets: number
 }
-type Runner = { model: string; connection: string }
+type Runner = { provider: string; model: string; connection: string; account?: string }
 type Props = {
   mode: 'direct' | 'fixed'
   tasks: Task[]
@@ -20,7 +20,9 @@ type Props = {
   preset?: Start
 }
 const unique = (list: Runner[]) =>
-  Array.from(new Map(list.map((v) => [v.connection + '\n' + v.model, v])).values())
+  Array.from(
+    new Map(list.map((v) => [v.provider + '\n' + v.connection + '\n' + v.model, v])).values(),
+  )
 export function ModelModal({ mode, tasks, accounts, close, refresh, preset }: Props) {
   const direct = mode === 'direct',
     base = preset?.base,
@@ -28,16 +30,29 @@ export function ModelModal({ mode, tasks, accounts, close, refresh, preset }: Pr
   const eligible = (base?.cases || tasks).filter(
     (t) => !direct || (t.rule !== 'native' && !Object.keys(t.documents || {}).length),
   )
+  const eligibleIds = new Set(eligible.map((t) => t.id))
   const [provider, setProvider] = useState(base?.provider || 'ollama')
   const [name, setName] = useState(
     (base ? base.name + ' · 复测' : direct ? '基座直测' : '固定 Agent 模型对照').slice(0, 30),
   )
-  const [ids, setIds] = useState(preset?.ids || base?.tasks || eligible.slice(0, 2).map((t) => t.id))
+  const [ids, setIds] = useState(() => {
+    const initial = (preset?.ids || base?.tasks || []).filter((id) => eligibleIds.has(id))
+    return initial.length ? initial : eligible.slice(0, 2).map((t) => t.id)
+  })
   const [account, setAccount] = useState(enabled[0]?.id || '')
   const [catalog, setCatalog] = useState<Catalog>()
   const [catalogModels, setCatalogModels] = useState<{ id: string; name: string }[]>([])
   const [targets, setTargets] = useState<Runner[]>(
-    base ? [{ model: base.model, connection: base.connection || '' }] : [],
+    base
+      ? [
+          {
+            provider: base.provider,
+            model: base.model,
+            connection: base.connection || '',
+            account: '',
+          },
+        ]
+      : [],
   )
   const [text, edit] = useState(''),
     [q, setQ] = useState(''),
@@ -94,28 +109,44 @@ export function ModelModal({ mode, tasks, accounts, close, refresh, preset }: Pr
     ? text
         .split(/[,，\s]+/)
         .filter(Boolean)
-        .map((model) => ({ model, connection }))
+        .map((model) => ({ provider, model, connection, account: '' }))
     : []
   const all = unique([...targets, ...pending])
   const limit = Math.min(all.length, concurrency || Infinity, catalog?.max_targets || Infinity)
   const toggle = (model: string) =>
     setTargets((old) =>
-      old.some((m) => m.model === model)
-        ? old.filter((m) => m.model !== model)
-        : [...old, { model, connection: '' }],
+      old.some((m) => m.provider === provider && m.model === model)
+        ? old.filter((m) => !(m.provider === provider && m.model === model))
+        : [
+            ...old,
+            {
+              provider,
+              model,
+              connection: '',
+              account: provider === 'chatgpt' ? account : '',
+            },
+          ],
     )
   async function launch() {
     wait(true)
     fail('')
-    const agentList = all.map(({ model, connection }, i) => ({
-      label: (i + 1 + ' · ' + (connection ? connection + ' / ' : '') + model).slice(0, 54),
-      model,
-      connection,
-      provider,
-      account: provider === 'chatgpt' ? account : '',
-      runtime: direct ? '' : runtime,
-      instruction: direct ? '' : prompt,
-    }))
+    const agentList = all.map(({ provider: p, model, connection: conn, account: acc }, i) => {
+      const prefix = '#' + (i + 1) + ' '
+      const tail = (conn ? conn + '/' : '') + model
+      const label =
+        prefix.length + tail.length <= 54
+          ? prefix + tail
+          : prefix + tail.slice(0, 54 - prefix.length - 4) + '…' + tail.slice(-3)
+      return {
+        label,
+        model,
+        connection: p === 'compatible' ? conn : '',
+        provider: direct ? p : provider,
+        account: (direct ? p : provider) === 'chatgpt' ? acc || account : '',
+        runtime: direct ? '' : runtime,
+        instruction: direct ? '' : prompt,
+      }
+    })
     try {
       const r = await api<{ group: string }>('matrix', {
         name,
@@ -159,14 +190,14 @@ export function ModelModal({ mode, tasks, accounts, close, refresh, preset }: Pr
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={30} />
           </label>
           <label>
-            统一接入方式
+            {direct ? '添加模型来源（支持跨来源混测）' : '统一接入方式'}
             <Picker
-              label="统一接入方式"
+              label={direct ? '添加模型来源（支持跨来源混测）' : '统一接入方式'}
               value={provider}
               options={opts}
               set={(v) => {
                 setProvider(v)
-                setTargets([])
+                if (!direct) setTargets([])
                 edit('')
                 choose('')
                 fail('')
@@ -181,7 +212,19 @@ export function ModelModal({ mode, tasks, accounts, close, refresh, preset }: Pr
             {!manual && (
               <button
                 className="text-link"
-                onClick={() => setTargets(listed.map((m) => ({ model: m.id, connection: '' })))}
+                onClick={() =>
+                  setTargets((old) =>
+                    unique([
+                      ...(direct ? old : []),
+                      ...listed.map((m) => ({
+                        provider,
+                        model: m.id,
+                        connection: '',
+                        account: provider === 'chatgpt' ? account : '',
+                      })),
+                    ]),
+                  )
+                }
               >
                 全部选择
               </button>
@@ -209,7 +252,7 @@ export function ModelModal({ mode, tasks, accounts, close, refresh, preset }: Pr
                 options={Object.fromEntries(enabled.map((a) => [a.id, a.label]))}
                 set={(v) => {
                   setAccount(v)
-                  setTargets([])
+                  setTargets((old) => (direct ? old.filter((t) => t.provider !== 'chatgpt') : []))
                 }}
               />
               <small>
@@ -275,18 +318,31 @@ export function ModelModal({ mode, tasks, accounts, close, refresh, preset }: Pr
           <div className="modelChoices">
             {listed.map((m) => (
               <button
-                className={targets.some((t) => t.model === m.id) ? 'picked' : ''}
+                className={
+                  targets.some((t) => t.provider === provider && t.model === m.id) ? 'picked' : ''
+                }
                 key={m.id}
                 onClick={() => toggle(m.id)}
               >
                 <Cpu />
                 <span>{m.name}</span>
-                {targets.some((t) => t.model === m.id) && <Check />}
+                {targets.some((t) => t.provider === provider && t.model === m.id) && <Check />}
               </button>
             ))}
             {provider === 'ollama' && !listed.length && (
               <small>未发现本地模型，请启动 Ollama；也可改用兼容 API 或已授权的 ChatGPT 直连。</small>
             )}
+          </div>
+        )}
+        {direct && targets.length > 0 && !manual && (
+          <div className="modelChips">
+            {targets.map((m, i) => (
+              <button key={i} onClick={() => setTargets((old) => old.filter((t) => t !== m))}>
+                {providers[m.provider] || m.provider} · {m.connection ? m.connection + '/' : ''}
+                {m.model}
+                <X />
+              </button>
+            ))}
           </div>
         )}
         {provider === 'ollama' && (
@@ -376,7 +432,7 @@ export function ModelModal({ mode, tasks, accounts, close, refresh, preset }: Pr
               <input
                 type="number"
                 min={i === 0 ? 0 : 1}
-                max={i === 0 ? undefined : i === 1 ? 8 : 10}
+                max={i === 0 ? 200 : i === 1 ? 32 : 50}
                 value={Number(v)}
                 onChange={(e) => (set as (v: number) => void)(+e.target.value)}
               />
@@ -400,9 +456,14 @@ export function ModelModal({ mode, tasks, accounts, close, refresh, preset }: Pr
             !ids.length ||
             !all.length ||
             busy ||
-            !samples ||
-            !parallel ||
-            concurrency < 0
+            !Number.isInteger(samples) ||
+            samples < 1 ||
+            samples > 50 ||
+            !Number.isInteger(parallel) ||
+            parallel < 1 ||
+            parallel > 32 ||
+            concurrency < 0 ||
+            concurrency > 200
           }
           onClick={launch}
         >

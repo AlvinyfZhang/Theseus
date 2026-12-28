@@ -6,8 +6,12 @@ if [[ ! -x .venv/bin/harbor || ! -e .venv/.synced || uv.lock -nt .venv/.synced ]
   uv sync --locked --python 3.12 --extra cloud
   touch .venv/.synced
 fi
-if [[ "${1:-}" == serve && ( ! -f web/dist/index.html || -n "$(find web/src web/package-lock.json web/index.html -newer web/dist/index.html -print -quit 2>/dev/null)" ) ]]; then
-  (cd web && npm ci --no-audit --no-fund && npm run build)
+if [[ "${1:-}" == serve && ( ! -f web/dist/index.html || -n "$(find web/src web/package.json web/package-lock.json web/tsconfig.json web/index.html -newer web/dist/index.html -print -quit 2>/dev/null)" ) ]]; then
+  if [[ ! -d web/node_modules || web/package-lock.json -nt web/node_modules ]]; then
+    (cd web && npm ci --no-audit --no-fund && npm run build)
+  else
+    (cd web && npm run build)
+  fi
 fi
 flags=()
 if [[ "${1:-}" == serve || "${1:-}" == update || "${1:-}" == run || "${1:-}" == matrix ]]; then
@@ -15,7 +19,8 @@ if [[ "${1:-}" == serve || "${1:-}" == update || "${1:-}" == run || "${1:-}" == 
 fi
 python_bin="$(.venv/bin/python -m theseus.upstream "${flags[@]-}")"
 if [[ "${1:-}" == update ]]; then
-  cat .theseus/upstream/status.json
+  status_file="${THESEUS_HOME:-.theseus}/upstream/status.json"
+  cat "$status_file"
   exit 0
 fi
 exec "$python_bin" -m theseus "$@"

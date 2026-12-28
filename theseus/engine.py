@@ -14,6 +14,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import direct, plan
+from .cache import SUMMARY_CACHE, stat_stamp
 from .measurement import Observation, Price
 from .runtime import output
 from .tasks import HOME, ID, ROOT, catalog, digest, freeze, read, save
@@ -24,6 +25,7 @@ ACTIVE = ("queued", "running", "preparing", "stopping")
 PROVIDERS = (
     "oracle",
     "nop",
+    "harbor",
     "submit",
     "codex",
     "switch-codex",
@@ -47,12 +49,13 @@ class Inference(BaseModel):
 
 
 class Request(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     name: str = Field(min_length=1, max_length=90)
-    tasks: list[Annotated[str, Field(pattern=ID)]] = Field(min_length=1, max_length=100)
+    tasks: list[Annotated[str, Field(pattern=ID)]] = Field(min_length=1, max_length=2000)
     provider: Literal[
         "oracle",
         "nop",
+        "harbor",
         "submit",
         "codex",
         "switch-codex",
@@ -65,8 +68,20 @@ class Request(BaseModel):
         "service",
         "ollama",
     ] = "oracle"
-    samples: int = Field(default=1, ge=1, le=10)
-    parallel: int = Field(default=2, ge=1, le=8)
+    harbor_agent: str = Field(default="", pattern=r"^([a-zA-Z0-9_.:/@-]{1,120})?$")
+    harbor_env: str = Field(default="", pattern=r"^([a-z0-9_-]{1,40})?$")
+    agent_kwargs: dict[str, Annotated[str, Field(max_length=500)]] = Field(
+        default_factory=dict, max_length=32
+    )
+    env_kwargs: dict[str, Annotated[str, Field(max_length=500)]] = Field(
+        default_factory=dict, max_length=32
+    )
+    timeout_multiplier: float = Field(default=1.0, ge=0.1, le=20.0)
+    force_build: bool = False
+    keep_container: bool = False
+    group_size: int = Field(default=1, ge=1, le=500)
+    samples: int = Field(default=1, ge=1, le=50)
+    parallel: int = Field(default=2, ge=1, le=32)
     model: str = Field(default="", pattern=r"^([a-zA-Z0-9][a-zA-Z0-9.:_/@+-]{0,99})?$")
     answers: dict[str, Annotated[str, Field(max_length=32000)]] = Field(default_factory=dict)
     runtime: str = Field(default="", pattern=r"^([a-z][a-z0-9-]{0,47})?$")
@@ -80,7 +95,7 @@ class Request(BaseModel):
     agent_label: str = Field(default="", max_length=64)
     instruction: str = Field(default="", max_length=5000)
     price: Price | None = None
-    observations: dict[str, Observation] = Field(default_factory=dict, max_length=100)
+    observations: dict[str, Observation] = Field(default_factory=dict, max_length=2000)
     source: str = Field(default="", pattern=r"^([0-9a-f]{12})?$")
     account: str = Field(default="", pattern=r"^([0-9a-f]{16})?$")
 
@@ -115,6 +130,15 @@ def validate(spec):
 
         if read(get_job(spec.model) / "status.json")["status"] != "passed":
             raise ValueError("模型未通过准入验证")
+    if spec.provider == "harbor":
+        from .harbor_bridge import valid_harbor_agent, valid_harbor_env
+
+        if not valid_harbor_agent(spec.harbor_agent):
+            raise ValueError(
+                "请选择有效的 Harbor 原生 Agent（如 claude-code、codex、openhands、terminus-2）"
+            )
+        if spec.harbor_env and not valid_harbor_env(spec.harbor_env):
+            raise ValueError("请选择有效的 Harbor 运行环境")
     if spec.provider == "classifier":
         from .quality import model_data
 
@@ -252,7 +276,7 @@ def tail(path):
         val = f.read().decode(errors="replace")
     val = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", val).replace(str(Path.home()), "~")
     return re.sub(
-        r'(?i)(bearer\s+|sk-|ghp_|github_pat_|(?:api[_-]?key|access_token|refresh_token)["\s:=]+)[^\s"\']+',
+        r'(?i)(bearer\s+|basic\s+|sk-|ghp_|github_pat_|hf_|aiza|eyJ[A-Za-z0-9_-]+\.eyJ|(?:api[_-]?key|x-api-key|access_token|refresh_token|daytona_api_key|e2b_api_key|modal_token_secret|password)["\s:=]+)[^\s"\']+',
         r"\1***",
         val,
     )
@@ -312,17 +336,39 @@ def coverage(task_ids, items):
 
 
 def summary(folder, details=False):
-    manifest = read(folder / "manifest.json")
-    state = read(folder / "state.json")
+    m_path = folder / "manifest.json"
+    s_path = folder / "state.json"
+    t_path = folder / "trials.json"
+    r_path = folder / "reviews.json"
+    state = read(s_path)
     live = state["status"] in ACTIVE
     if live and (folder / "pid").exists():
         try:
             os.kill(int((folder / "pid").read_text()), 0)
         except (OSError, ValueError):
-            state.update(status="error", message="运行进程已中断，请重新评测")
+            state.update(
+                status="error",
+                ended=state.get("ended") or time.time(),
+                message="运行进程已中断，请重新评测",
+            )
+            save(s_path, state)
+            live = False
     if live and (folder / "stop").exists() and state["status"] in ACTIVE:
         state["status"] = "stopping"
-    items = trials(folder) if live else read(folder / "trials.json")
+    cache_key = None
+    if not live and not details:
+        cache_key = (
+            str(folder),
+            stat_stamp(m_path),
+            stat_stamp(s_path),
+            stat_stamp(t_path),
+            stat_stamp(r_path),
+        )
+        cached = SUMMARY_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+    manifest = read(m_path)
+    items = trials(folder) if live else read(t_path)
     if items is None:
         items = trials(folder)
     scores = [t["score"] for t in items if t["score"] is not None]
@@ -344,7 +390,7 @@ def summary(folder, details=False):
         else None,
         "coverage": coverage(manifest["tasks"], items),
         "trials": items,
-        "reviews": read(folder / "reviews.json", {}),
+        "reviews": read(r_path, {}),
     }
     result.pop("account", None)
     result.setdefault("mode", "agent")
@@ -353,15 +399,15 @@ def summary(folder, details=False):
         finished = {t["id"] for t in items}
         for f in (folder / "jobs" / folder.name).glob("*/agent/live.json"):
             if f.parent.parent.name not in finished:
-                state = read(f, {})
+                live_state = read(f, {})
                 result["live"].append(
                     dict(
                         trial=f.parent.parent.name,
-                        phase=state.get("phase"),
-                        at=state.get("at"),
-                        characters=state.get("characters", 0),
-                        first=state.get("first"),
-                        started=state.get("started"),
+                        phase=live_state.get("phase"),
+                        at=live_state.get("at"),
+                        characters=live_state.get("characters", 0),
+                        first=live_state.get("first"),
+                        started=live_state.get("started"),
                     )
                 )
     result["group_size"] = manifest.get("group_size", 1)
@@ -380,6 +426,8 @@ def summary(folder, details=False):
             {k: t[k] for k in ("id", "title", "category", "version", "rule")}
             for t in manifest["cases"]
         ]
+    if cache_key is not None:
+        SUMMARY_CACHE.set(cache_key, result)
     return result
 
 
@@ -395,11 +443,13 @@ def history():
 
 def trial_detail(job, trial):
     folder = locate(job)
-    if trial not in {t["id"] for t in trials(folder)}:
+    if "/" in trial or "\\" in trial or ".." in trial or not trial:
         raise ValueError("找不到此试验")
-    path = folder / "jobs" / job / trial
-    check = path / "verifier/check.json"
+    path = folder / "jobs" / folder.name / trial
     raw = read(path / "result.json")
+    if not raw or not raw.get("finished_at") or not raw.get("task_name"):
+        raise ValueError("找不到此试验")
+    check = path / "verifier/check.json"
     return dict(
         check=read(check) if not check.is_symlink() else None,
         trace=read(path / "agent/trajectory.json"),

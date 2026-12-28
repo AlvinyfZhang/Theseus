@@ -17,6 +17,8 @@ import { Button, Empty, External, Find, Modal, PageTitle, Picker, Warning } from
 
 import { RuntimeSelect } from './lab'
 const advice: Record<string, string> = {
+  harbor:
+    '直接调用上游 Harbor 内置 Agent（50+ 主流 Coding/Terminal Agent，如 claude-code、codex、openhands、aider、terminus-2）与 41 种沙箱环境，完整保留 Harbor 原生执行与 ATIF 轨迹。',
   ollama:
     '调用本机 Ollama 已安装的模型，经 Theseus Agent 执行。请填写完整模型 ID。要移除 Agent，请改用「基座直测」。',
   oracle: '运行题目自带的参考解，检查环境和判分器，不调用模型。',
@@ -74,6 +76,9 @@ export function RunForm({
     table = base?.cases || tasks
   const [ids, setIds] = useState(preset.ids || base?.tasks || [tasks[0]?.id].filter(Boolean))
   const [provider, setProvider] = useState(preset.provider || base?.provider || 'oracle')
+  const [harborAgent, setHarborAgent] = useState(base?.harbor_agent || 'claude-code')
+  const [harborEnv, setHarborEnv] = useState(base?.harbor_env || 'docker')
+  const [harborCaps, setHarborCaps] = useState<{ agents: string[]; environments: string[] }>()
   const [name, setName] = useState(base ? base.name.slice(0, 82) + ' · 复测' : '')
   const [runtime, setRuntime] = useState(preset.runtime ?? base?.runtime ?? '')
   const [instruction, setInstruction] = useState(base?.instruction || '')
@@ -102,6 +107,11 @@ export function RunForm({
     selected.length === 1 ? selected[0].title : providers[provider] + ' · ' + ids.length + ' 项任务'
   ).slice(0, 90)
   useEffect(() => {
+    api<{ agents: string[]; environments: string[] }>('harbor/capabilities')
+      .then(setHarborCaps)
+      .catch(() => {})
+  }, [])
+  useEffect(() => {
     if (!plan || !account) return
     let ok = true
     setModels({})
@@ -127,6 +137,8 @@ export function RunForm({
         name: name.trim() || placeholder,
         tasks: ids,
         provider,
+        harbor_agent: provider === 'harbor' ? harborAgent : '',
+        harbor_env: provider === 'harbor' ? harborEnv : '',
         runtime,
         instruction: offline ? '' : instruction,
         agent_label: base?.provider === provider ? base?.agent_label || '' : '',
@@ -207,6 +219,38 @@ export function RunForm({
           <div className="note">
             {advice[provider]} {plan && <External url={usage}>管理用量</External>}
           </div>
+          {provider === 'harbor' && (
+            <div className="split">
+              <label>
+                Harbor 内置 Agent
+                <Picker
+                  label="Harbor 内置 Agent"
+                  value={harborAgent}
+                  set={setHarborAgent}
+                  options={Object.fromEntries(
+                    (harborCaps?.agents?.length
+                      ? harborCaps.agents
+                      : ['claude-code', 'codex', 'openhands', 'aider', 'terminus-2', 'gemini-cli', 'oracle', 'nop']
+                    ).map((x) => [x, x]),
+                  )}
+                />
+              </label>
+              <label>
+                Harbor 沙箱环境
+                <Picker
+                  label="Harbor 沙箱环境"
+                  value={harborEnv}
+                  set={setHarborEnv}
+                  options={Object.fromEntries(
+                    (harborCaps?.environments?.length
+                      ? harborCaps.environments
+                      : ['docker', 'daytona', 'modal', 'e2b', 'gke', 'podman']
+                    ).map((x) => [x, x]),
+                  )}
+                />
+              </label>
+            </div>
+          )}
           {plan &&
             (!enabled.length ? (
               <Button
@@ -261,7 +305,7 @@ export function RunForm({
               <input
                 type="number"
                 min={1}
-                max={10}
+                max={50}
                 value={samples || ''}
                 onChange={(e) => setSamples(+e.target.value)}
               />
@@ -271,7 +315,7 @@ export function RunForm({
               <input
                 type="number"
                 min={1}
-                max={8}
+                max={32}
                 value={parallel || ''}
                 onChange={(e) => setParallel(+e.target.value)}
               />
@@ -282,7 +326,7 @@ export function RunForm({
             <small>
               题面将发送给所选服务。
               {native
-                ? '终端任务每次试验最多调用 6 轮，并将容器反馈发给模型。'
+                ? '终端任务默认最多调用 12 轮（可通过 THESEUS_MAX_TURNS 调整），并将容器反馈发给模型。'
                 : '每次试验调用一次模型。'}
             </small>
           )}
@@ -379,10 +423,10 @@ export function RunForm({
               busy ||
               !ids.length ||
               samples < 1 ||
-              samples > 10 ||
+              samples > 50 ||
               !Number.isInteger(samples) ||
               parallel < 1 ||
-              parallel > 8 ||
+              parallel > 32 ||
               !Number.isInteger(parallel) ||
               (plan && !models[model]) ||
               (native && provider === 'submit')

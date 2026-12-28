@@ -3,7 +3,7 @@ on run argv
   set destFile to POSIX file (item 2 of argv)
   set outputKind to item 3 of argv
   with timeout of 420 seconds
-    tell application "Keynote Creator Studio"
+    tell application "Keynote"
       set tempDoc to open sourceFile
       try
         if outputKind is "animation" then

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import tasks
 from .evidence import retrieve
-from .importers_verifier import clinical_f1, slide_score
+from .importers_verifier import clinical_f1, slide_score, sql_case
 
 SAMPLES = {
     "sql": {
@@ -193,10 +193,10 @@ def parse_rows(text):
         rows = list(csv.DictReader(io.StringIO(s)))
     if (
         not isinstance(rows, list)
-        or not 1 <= len(rows) <= 100
+        or not 1 <= len(rows) <= 2000
         or not all(isinstance(r, dict) for r in rows)
     ):
-        raise ValueError("每批需要 1～100 个源对象")
+        raise ValueError("每批需要 1～2000 个源对象")
     return rows
 
 
@@ -232,9 +232,9 @@ def check_sql(row):
                     or any(
                         val is not None
                         and (
-                            not isinstance(val, (str, int, float))
-                            or isinstance(val, float)
-                            and not math.isfinite(val)
+                            isinstance(val, bool)
+                            or not isinstance(val, (str, int, float))
+                            or (isinstance(val, float) and not math.isfinite(val))
                         )
                         for val in row
                     )
@@ -350,6 +350,11 @@ def expand(profile, row, mapping):
         dbs = check_sql(row)
         expected = row["sql"]
         ordered = bool(row.get("ordered", False))
+        # Validate that gold SQL executes cleanly on every database at import time.
+        for idx, db in enumerate(dbs, 1):
+            ok, msg = sql_case(db, expected, expected, ordered)
+            if not ok:
+                raise ValueError(f"标准 SQL 在数据库 {idx} 上执行失败: {msg}")
         extra.update(databases=dbs, ordered=ordered)
         base["prompt"] += (
             "\n数据库是 SQLite。仅返回一条 SELECT 或 WITH 语句。"
@@ -399,12 +404,16 @@ def expand(profile, row, mapping):
 def compile_records(profile, text, mapping, path):
     count = 0
     provenance = {}
-    for index, row in enumerate(parse_rows(text), 1):
+    try:
+        parsed = parse_rows(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"源数据 JSON 格式错误: {exc.msg}") from exc
+    for index, row in enumerate(parsed, 1):
         try:
             for fields, special, sim in expand(profile, row, mapping):
                 count += 1
-                if count > 1000:
-                    raise ValueError("单批最多生成 1000 题，请拆分")
+                if count > 2000:
+                    raise ValueError("单批最多生成 2000 题，请拆分")
                 tid = f"{profile}-{count}"
                 task = tasks.Case(id=tid, **fields)
                 target = path / tid

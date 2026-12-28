@@ -21,8 +21,23 @@ def run(key):
             if process.poll() is not None:
                 del children[job]
                 state = HOME / "runs" / job / "state.json"
-                if read(state)["status"] in ("queued", "running", "preparing"):
+                if (read(state, {}) or {}).get("status") in (
+                    "queued",
+                    "running",
+                    "preparing",
+                    "stopping",
+                ):
                     save(state, dict(status="error", ended=time.time(), message="执行进程意外中断"))
+        # Immediately cancel queued jobs whose stop marker was touched while waiting.
+        if pending:
+            kept = deque()
+            for job in pending:
+                folder = HOME / "runs" / job
+                if (folder / "stop").exists():
+                    save(folder / "state.json", dict(status="cancelled", ended=time.time()))
+                else:
+                    kept.append(job)
+            pending = kept
         while pending and len(children) < spec["concurrency"]:
             job = pending.popleft()
             folder = HOME / "runs" / job
@@ -38,6 +53,7 @@ def run(key):
                         stdout=log,
                         stderr=subprocess.STDOUT,
                         start_new_session=True,
+                        env=dict(os.environ, THESEUS_HOME=str(HOME)),
                     )
                 children[job] = p
                 (folder / "pid").write_text(str(p.pid))

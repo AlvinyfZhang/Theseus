@@ -51,11 +51,13 @@ import {
 
 export function History({ runs, start }: { runs: Run[]; start: () => void }) {
   const [status, setStatus] = useState('all'),
+    [mode, setMode] = useState('all'),
     [query, setQuery] = useState(''),
     [agent, setAgent] = useState('all')
   const data = runs.filter(
     (r) =>
       (status === 'all' || r.status === status) &&
+      (mode === 'all' || (r.mode || 'agent') === mode) &&
       (agent === 'all' || r.provider === agent) &&
       (r.name + r.id + r.model).toLowerCase().includes(query.toLowerCase()),
   )
@@ -67,7 +69,18 @@ export function History({ runs, start }: { runs: Run[]; start: () => void }) {
       <section className="card">
         <div className="card-head wrap">
           <Find hint="搜索评测名、模型或编号" value={query} set={setQuery} />
-          <div className="actions">
+          <div className="actions wrap">
+            <Picker
+              label="模式"
+              value={mode}
+              set={setMode}
+              options={{
+                all: '全部模式',
+                agent: 'Agent 评测',
+                direct: '基座直测',
+                fixed: '固定 Agent 换模型',
+              }}
+            />
             <Picker
               label="状态"
               value={status}
@@ -111,8 +124,15 @@ export function TrialModal({
       resolved: false,
     },
   )
-  const task = r.cases.find((c) => c.id === t.task)!
-  const path = 'runs/' + r.id + '/trials/' + t.id
+  const task = r.cases.find((c) => c.id === t.task) || {
+    id: t.task,
+    title: t.task,
+    category: '',
+    prompt: '',
+    expected: '',
+    rule: 'native' as const,
+  }
+  const path = 'runs/' + encodeURIComponent(r.id) + '/trials/' + encodeURIComponent(t.id)
   useEffect(() => {
     api<Detail>(path)
       .then(setD)
@@ -228,19 +248,36 @@ export function TrialModal({
         {d?.trace && (
           <details open={task.rule === 'native'}>
             <summary>执行轨迹 · ATIF（{d.trace.steps.length} 步）</summary>
-            {d.trace.steps.map((s) => (
-              <div className="trace" key={s.step_id}>
-                <small>
-                  {s.step_id} / {s.source}
-                </small>
-                <pre>{s.tool_calls?.[0]?.arguments.command || s.message}</pre>
-                {s.observation?.results.map((o, i) => (
-                  <pre className="dark" key={i}>
-                    {o.content}
-                  </pre>
-                ))}
-              </div>
-            ))}
+            {d.trace.steps.map((s) => {
+              const renderVal = (v: unknown): string =>
+                typeof v === 'string'
+                  ? v
+                  : Array.isArray(v)
+                    ? v
+                        .map((p) =>
+                          typeof p === 'object' && p && 'text' in p
+                            ? String((p as { text?: unknown }).text ?? '')
+                            : JSON.stringify(p),
+                        )
+                        .join('\n')
+                    : v == null
+                      ? ''
+                      : JSON.stringify(v, null, 2)
+              const cmd = s.tool_calls?.[0]?.arguments?.command
+              return (
+                <div className="trace" key={s.step_id}>
+                  <small>
+                    {s.step_id} / {s.source}
+                  </small>
+                  <pre>{renderVal(cmd || s.message)}</pre>
+                  {(s.observation?.results || []).map((o, i) => (
+                    <pre className="dark" key={i}>
+                      {renderVal(o?.content)}
+                    </pre>
+                  ))}
+                </div>
+              )
+            })}
           </details>
         )}
         {d && (

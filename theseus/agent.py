@@ -71,10 +71,12 @@ def parse_cli(provider, raw):
         u = result.get("usage") or {}
         if "input_tokens" not in u or "output_tokens" not in u:
             return result["result"], None
-        cache = u.get("cache_read_input_tokens", 0)
+        cache = int(u.get("cache_read_input_tokens") or 0)
         return result["result"], (
-            u.get("input_tokens", 0) + cache + u.get("cache_creation_input_tokens", 0),
-            u.get("output_tokens", 0),
+            int(u.get("input_tokens") or 0)
+            + cache
+            + int(u.get("cache_creation_input_tokens") or 0),
+            int(u.get("output_tokens") or 0),
             cache,
         )
     response = None
@@ -94,9 +96,9 @@ def parse_cli(provider, raw):
     if "input_tokens" not in usage or "output_tokens" not in usage:
         return response, None
     return response, (
-        usage.get("input_tokens", 0),
-        usage.get("output_tokens", 0),
-        usage.get("cached_input_tokens", 0),
+        int(usage.get("input_tokens") or 0),
+        int(usage.get("output_tokens") or 0),
+        int(usage.get("cached_input_tokens") or 0),
     )
 
 
@@ -171,7 +173,7 @@ async def ask_cli(provider, model, prompt, timing=None):
             raise RuntimeError(
                 f"{provider} CLI 退出码 {proc.returncode}，请检查命令版本、登录和模型设置"
             )
-        return parse_cli(provider, out.decode())
+        return parse_cli(provider, out.decode(errors="replace"))
 
 
 class WorkbenchAgent(BaseAgent):
@@ -199,11 +201,15 @@ class WorkbenchAgent(BaseAgent):
             step = dict(step_id=len(steps) + 1, source="agent", timestamp=stamp(), message=reply)
             if usage is not None:
                 for i, value in enumerate(usage):
-                    totals[i] += value
+                    totals[i] += int(value or 0)
                 step["metrics"] = dict(
-                    prompt_tokens=usage[0], completion_tokens=usage[1], cached_tokens=usage[2]
+                    prompt_tokens=int(usage[0] or 0),
+                    completion_tokens=int(usage[1] or 0),
+                    cached_tokens=int(usage[2] or 0),
                 )
                 context.n_input_tokens, context.n_output_tokens, context.n_cache_tokens = totals
+            if calls and all(c.get("cost_usd") is not None for c in calls):
+                context.cost_usd = sum(float(c["cost_usd"]) for c in calls)
             if command:
                 ref = f"shell-{len(steps)}"
                 step["tool_calls"] = [
@@ -226,8 +232,9 @@ class WorkbenchAgent(BaseAgent):
                     total_steps=len(steps),
                 ),
             )
-            (self.logs_dir / "trajectory.json").write_text(
-                trace.model_dump_json(exclude_none=True, indent=2)
+            save(
+                self.logs_dir / "trajectory.json",
+                trace.model_dump(mode="json", exclude_none=True),
             )
 
         calls = []
@@ -253,7 +260,9 @@ class WorkbenchAgent(BaseAgent):
             if provider == "chatgpt":
                 from .plan import infer
 
-                reply, usage = await infer(os.environ["THESEUS_ACCOUNT"], model, prompt, timing)
+                reply, usage = await infer(
+                    os.environ["THESEUS_ACCOUNT"], model, prompt, timing, spec.get("inference")
+                )
             elif provider in ("codex-stream", "switch-codex"):
                 reply, usage = await codex_stream(
                     prompt, model, timing, configured=provider == "switch-codex"
@@ -262,7 +271,12 @@ class WorkbenchAgent(BaseAgent):
                 from .training import Prompt, generation
 
                 output = await asyncio.to_thread(
-                    generation, model, Prompt(prompt=prompt, limit=512)
+                    generation,
+                    model,
+                    Prompt(
+                        prompt=prompt,
+                        limit=int((spec.get("inference") or {}).get("num_predict") or 512),
+                    ),
                 )
                 reply = output["answer"]
                 usage = (output["input"], output["output"], 0)
@@ -277,7 +291,11 @@ class WorkbenchAgent(BaseAgent):
                 from .direct import connection
 
                 reply, usage = await compatible(
-                    prompt, model, timing, connection(spec.get("connection", ""))
+                    prompt,
+                    model,
+                    timing,
+                    connection(spec.get("connection", "")),
+                    spec.get("inference"),
                 )
             elif provider == "ollama":
                 from .direct import ollama
@@ -315,20 +333,28 @@ class WorkbenchAgent(BaseAgent):
             return
 
         # Native single-step tasks can require a multi-turn session in the sandbox.
+        import re
+
+        max_turns = max(1, min(30, int(os.getenv("THESEUS_MAX_TURNS", "12"))))
+        cmd_timeout = max(10, min(600, int(os.getenv("THESEUS_CMD_TIMEOUT", "90"))))
         history = ""
-        for n in range(6):
+        for n in range(max_turns):
             prompt = (
                 "You control a separate Linux container through JSON. Never call tools on the host. "
                 'Reply only with {"command":"one shell command"} to run in the container, or {"done":true} '
                 "when finished. You may combine shell commands with a script. No Markdown. "
-                "Complete all work within 6 responses. Do not read or alter tests, solutions or logs.\nTask:\n"
+                f"Complete all work within {max_turns} responses. Do not read or alter tests, solutions or logs.\nTask:\n"
                 + instruction
-                + f"\nResponse {n + 1} of 6. History:\n"
+                + f"\nResponse {n + 1} of {max_turns}. History:\n"
                 + history
             )
             reply, usage = await ask(prompt)
+            raw_json = reply.strip()
+            m = re.search(r"```(?:json)?\s*\n(.*?)\n?```", raw_json, re.S | re.I)
+            if m:
+                raw_json = m.group(1).strip()
             try:
-                action = json.loads(reply)
+                action = json.loads(raw_json)
                 if not isinstance(action, dict):
                     raise ValueError()
             except ValueError:
@@ -341,7 +367,7 @@ class WorkbenchAgent(BaseAgent):
                 record(reply, usage)
                 history += "Invalid format. Return one JSON object as instructed.\n"
                 continue
-            res = await environment.exec(command=cmd, timeout_sec=35)
+            res = await environment.exec(command=cmd, timeout_sec=cmd_timeout)
             obs = f"Exit {res.return_code}\n{res.stdout or ''}\n{res.stderr or ''}"[:6000]
             record(reply, usage, cmd, obs)
             history = (history + f"$ {cmd}\n{obs}\n")[-24000:]

@@ -109,6 +109,11 @@ class Simulator(Model):
     mode: Literal["auto", "chat", "shell"] = "auto"
     persona: str = Field(default="", max_length=3000)
     turns: list[Text] = Field(default_factory=list, max_length=15)
+    dynamic: bool = False
+    goal: str = Field(default="", max_length=2000)
+    sim_provider: str = Field(default="", max_length=40)
+    sim_model: str = Field(default="", max_length=100)
+    max_turns: int = Field(default=0, ge=0, le=15)
 
 
 class Hook(Model):
@@ -256,6 +261,7 @@ def freeze_runtime(folder, manifest, previous=None):
         prior
         and (prior / "config.json").is_file()
         and read(prior / "config.json").get("selected") == key
+        and not manifest.get("browser_id")
     ):
         shutil.copytree(
             prior, dest, ignore=shutil.ignore_patterns("states", "live", "replay", "pinned")
@@ -349,16 +355,21 @@ def freeze_runtime(folder, manifest, previous=None):
 
 
 def queue_path(folder, spec):
-    backend = spec.get("runtime_info", {}).get("backend", "docker")
+    backend = (
+        spec.get("runtime_info", {}).get("backend")
+        or (spec.get("harbor_env") if spec.get("provider") == "harbor" else None)
+        or "docker"
+    )
     return tasks.HOME / ("queue.lock" if backend == "docker" else f"queue-{backend}.lock")
 
 
 def prepare_runtime(folder, spec):
-    env = (
-        runtime.prepare()
-        if spec.get("runtime_info", {}).get("backend", "docker") == "docker"
-        else runtime.environment()
+    backend = (
+        spec.get("runtime_info", {}).get("backend")
+        or (spec.get("harbor_env") if spec.get("provider") == "harbor" else None)
+        or "docker"
     )
+    env = runtime.prepare() if backend == "docker" else runtime.environment()
     env.pop("THESEUS_RUNTIME", None)
     return env
 
@@ -382,7 +393,12 @@ def apply_runtime(folder, spec, env, args):
             args += ["--ek", f"{key}={val}"]
     env["THESEUS_RUNTIME"] = str(d)
     args[args.index("-r") + 1] = str(p.retries)
-    args[args.index("-e") + 1] = p.backend
+    effective_backend = (
+        spec.get("harbor_env")
+        if spec.get("provider") == "harbor" and spec.get("harbor_env")
+        else p.backend
+    )
+    args[args.index("-e") + 1] = effective_backend
     args.extend(["--override-cpus", str(p.cpus), "--override-memory-mb", str(p.memory_mb)])
     # Preserve the untouched input task. Lock images in a separate execution copy.
     frozen = d / "pinned"
@@ -405,8 +421,11 @@ def apply_runtime(folder, spec, env, args):
                     compose.unlink()
                     if "network_mode" not in cfg["environment"]:
                         toml.write_text(
-                            toml.read_text().replace(
-                                "[environment]", '[environment]\nnetwork_mode = "no-network"'
+                            re.sub(
+                                r"(?m)^\[environment\]\s*$",
+                                '[environment]\nnetwork_mode = "no-network"',
+                                toml.read_text(),
+                                count=1,
                             )
                         )
             continue
@@ -487,8 +506,41 @@ async def checkpoint(env, trial, step, folder, state):
     )
 
 
-def user_message(turn, variables):
-    return re.sub(r"\{\{([a-zA-Z0-9_]+)\}\}", lambda m: str(variables.get(m[1], "")), turn)
+def user_message(turn, variables, quote_shell=False):
+    def repl(m):
+        val = str(variables.get(m[1], ""))
+        return shlex.quote(val) if quote_shell else val
+
+    return re.sub(r"\{\{([a-zA-Z0-9_]+)\}\}", repl, turn)
+
+
+async def simulate_user_turn(sim, dialogue, ask_fn):
+    """Adaptive LLM User Simulator generating realistic follow-up turns from persona & goal."""
+    transcript = "\n".join(
+        f"{m['role']}: {str(m.get('content', ''))[:1200]}" for m in dialogue[-12:]
+    )
+    prompt = (
+        "你是一个模拟真实用户的评测模拟器。请严格扮演以下用户角色并推动任务达成目标。\n"
+        f"角色设定：{sim.persona or '普通业务用户'}\n"
+        f"测试目标：{sim.goal or '核对助手回复是否完整准确，必要时追问缺失细节或边界条件。'}\n"
+        "如果助手已经完整满足目标，请只输出 [DONE]。否则输出下一句自然简短的用户追问（不要输出角色前缀或解释）。\n"
+        "当前对话：\n" + transcript
+    )
+    if sim.sim_provider and sim.sim_provider in ("ollama", "compatible"):
+        from .direct import call as direct_call
+        from .streaming import Timing
+
+        reply, _ = await direct_call(
+            dict(provider=sim.sim_provider, model=sim.sim_model, raw=False, connection=""),
+            prompt,
+            Timing(),
+        )
+    else:
+        reply, _ = await ask_fn(prompt)
+    text = (reply or "").strip()
+    if not text or "[DONE]" in text.upper():
+        return None
+    return text[:2000]
 
 
 async def execute_runtime(agent, environment, instruction, ask, record, steps, managed, provider):
@@ -544,14 +596,14 @@ async def execute_runtime(agent, environment, instruction, ask, record, steps, m
         for h in p.hooks:
             if h.when != event or h.contains not in value:
                 continue
-            setting = user_message(h.value, variables)
+            setting = user_message(h.value, variables, quote_shell=(h.action == "exec"))
             if h.action == "set":
                 key, _, v = setting.partition("=")
                 variables[key.strip()] = v.strip()
             if h.action == "remember":
                 state["notes"].append(setting)
                 if p.recall:
-                    remember(p, setting)
+                    await asyncio.to_thread(remember, p, setting)
             if h.action == "prompt":
                 notice += setting + "\n"
             if h.action == "stop":
@@ -587,6 +639,11 @@ async def execute_runtime(agent, environment, instruction, ask, record, steps, m
                 if prompt:
                     state["history"] += "\n操作员补充：" + prompt.get("instruction", "")
                     state["status"] = "running"
+                    save(run / "current.json", state)
+                    try:
+                        (run / "continue.json").unlink()
+                    except OSError:
+                        pass
                     return
                 await asyncio.sleep(0.5)
             raise RuntimeError("断点等待已超时，可从检查点恢复")
@@ -655,7 +712,11 @@ async def execute_runtime(agent, environment, instruction, ask, record, steps, m
         if not branches:
             await hooks("start", instructions)
         await sync()
-        for n in range(state["sequence"], p.rounds):
+        sim_turns_budget = sim.max_turns or len(sim.turns)
+        effective_rounds = (
+            max(p.rounds, sim_turns_budget + 1) if (sim_path.exists() or sim.dynamic) else p.rounds
+        )
+        for n in range(state["sequence"], effective_rounds):
             if stopped:
                 break
             variables["turn"] = n + 1
@@ -700,8 +761,12 @@ async def execute_runtime(agent, environment, instruction, ask, record, steps, m
                             source_path=folder / name, target_path="/tmp/" + name
                         )
             else:
+                raw_json = reply.strip()
+                m = re.search(r"```(?:json)?\s*\n(.*?)\n?```", raw_json, re.S | re.I)
+                if m:
+                    raw_json = m.group(1).strip()
                 try:
-                    action = json.loads(reply)
+                    action = json.loads(raw_json)
                 except ValueError:
                     action = {}
                 if not isinstance(action, dict):
@@ -743,6 +808,21 @@ async def execute_runtime(agent, environment, instruction, ask, record, steps, m
                         message=message,
                     )
                 )
+            elif sim.dynamic and not stopped and provider != "submit" and n < (sim.max_turns or 3):
+                message = await simulate_user_turn(sim, state["dialogue"], ask)
+                if message:
+                    state["dialogue"].append({"role": "user", "content": message})
+                    state["history"] += "\nuser: " + message
+                    steps.append(
+                        dict(
+                            step_id=len(steps) + 1,
+                            source="user",
+                            timestamp=datetime.now(UTC).isoformat(),
+                            message=message,
+                        )
+                    )
+                elif chat:
+                    stopped = True
             elif chat:
                 stopped = True
             await sync()

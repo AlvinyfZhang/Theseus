@@ -30,6 +30,7 @@ class AgentSpec(Contract):
         "switch-codex",
         "oracle",
         "nop",
+        "harbor",
         "chatgpt",
         "compatible",
         "classifier",
@@ -37,6 +38,8 @@ class AgentSpec(Contract):
         "service",
         "ollama",
     ]
+    harbor_agent: str = Field(default="", pattern=r"^([a-zA-Z0-9_.:/@-]{1,120})?$")
+    harbor_env: str = Field(default="", pattern=r"^([a-z0-9_-]{1,40})?$")
     model: str = Field(default="", pattern=r"^([a-zA-Z0-9][a-zA-Z0-9.:_/@+-]{0,99})?$")
     connection: str = Field(default="", pattern=r"^([a-zA-Z0-9_.-]{1,64})?$")
     instruction: str = Field(default="", max_length=5000)
@@ -52,7 +55,7 @@ def agents():
 
 @router.post("/agents")
 def register(a: AgentSpec):
-    with lock:
+    with lock, tasks.file_lock("profiles.lock"):
         rows = agents()
         if any(row["label"] == a.label for row in rows):
             raise ValueError("请更换版本名以保留已有 Agent 配置")
@@ -75,15 +78,15 @@ def model_catalog():
 
 class Matrix(Contract):
     mode: Literal["agent", "direct", "fixed"] = "agent"
-    concurrency: int = Field(default=3, ge=0)
+    concurrency: int = Field(default=3, ge=0, le=200)
     raw: bool = False
     inference: engine.Inference = Field(default_factory=engine.Inference)
 
     name: str = Field(min_length=1, max_length=30)
     agents: list[AgentSpec] = Field(min_length=1)
-    tasks: list[Annotated[str, Field(pattern=TaskID)]] = Field(min_length=1, max_length=100)
-    samples: int = Field(default=1, ge=1, le=10)
-    parallel: int = Field(default=2, ge=1, le=8)
+    tasks: list[Annotated[str, Field(pattern=TaskID)]] = Field(min_length=1, max_length=2000)
+    samples: int = Field(default=1, ge=1, le=50)
+    parallel: int = Field(default=2, ge=1, le=32)
     source: str = Field(default="", pattern=r"^([a-f0-9]{12})?$")
 
 
@@ -92,7 +95,15 @@ def matrix(data: Matrix):
     if len({a.label for a in data.agents}) != len(data.agents):
         raise ValueError("同一组内的 Agent 必须有不同名称")
     if data.mode == "fixed":
-        if len({(a.provider, a.instruction, a.runtime, a.account) for a in data.agents}) != 1:
+        if (
+            len(
+                {
+                    (a.provider, a.harbor_agent, a.harbor_env, a.instruction, a.runtime, a.account)
+                    for a in data.agents
+                }
+            )
+            != 1
+        ):
             raise ValueError("固定 Agent 对照必须使用同一控制器、指令、账号与运行方案")
     if data.mode != "agent" and len(
         {(a.provider, a.model, a.connection) for a in data.agents}
@@ -105,8 +116,9 @@ def matrix(data: Matrix):
             name=f"{data.name} · {a.label}",
             tasks=data.tasks,
             group=group,
+            group_size=len(data.agents),
             mode=data.mode,
-            raw=data.raw,
+            raw=data.raw and a.provider == "ollama",
             inference=data.inference,
             agent_label=a.label,
             samples=data.samples,
@@ -188,11 +200,21 @@ def analyze(data: Analysis):
                 if verdict in ("supported", "unsupported"):
                     rows[-1]["values"]["unsupported"] = 100 * int(verdict == "unsupported")
         total = len(selected) * spec["samples"]
+        planned_answer = (
+            sum(
+                1
+                for tid, ver in selected
+                if table[tid].get("rule") != "native" or table[tid].get("text_answer")
+            )
+            * spec["samples"]
+        )
         reports.append(
             dict(
                 id=folder.name,
                 name=spec["name"],
                 provider=spec["provider"],
+                harbor_agent=spec.get("harbor_agent", ""),
+                harbor_env=spec.get("harbor_env", ""),
                 mode=spec.get("mode", "agent"),
                 raw=spec.get("raw", False),
                 connection=spec.get("connection", ""),
@@ -207,7 +229,7 @@ def analyze(data: Analysis):
                 price=price or spec.get("price"),
                 planned=total,
                 rows=rows,
-                metrics=aggregate(rows, total),
+                metrics=aggregate(rows, total, planned_answer),
             )
         )
     return dict(
@@ -231,7 +253,7 @@ def scorers():
 def add_scorer(data: Scorer):
     if not tasks.matches(data.expected, data.expected, data.rule):
         raise ValueError("答案不符合规则")
-    with lock:
+    with lock, tasks.file_lock("scorers.lock"):
         all_rows = scorers()
         v = 1 + sum(1 for t in all_rows if t["name"] == data.name)
         all_rows.append(dict(**data.model_dump(), version=v))

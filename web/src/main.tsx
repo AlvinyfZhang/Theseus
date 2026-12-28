@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Component, ReactNode, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowUpRight,
@@ -252,7 +252,7 @@ function Settings({
             <small className="mono">{val || '未就绪'}</small>
           </div>
         ))}
-        <HarborUpdate />
+        <HarborUpdate onUpdated={() => reload()} />
         <div className="padded">
           <small>
             运行时自动检查 Docker 和 Python 镜像。
@@ -343,6 +343,25 @@ function Guide() {
   )
 }
 
+class ErrorBoundary extends Component<{ children: ReactNode }, { err: string }> {
+  state = { err: '' }
+  static getDerivedStateFromError(e: Error) {
+    return { err: e?.message || String(e) }
+  }
+  render() {
+    if (this.state.err) {
+      return (
+        <div className="card padded stack">
+          <h2>页面渲染异常</h2>
+          <Warning error={this.state.err} />
+          <Button onClick={() => this.setState({ err: '' })}>重新加载当前视图</Button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
 function App() {
   const [hash, setHash] = useState(location.hash)
   const [small, setSmall] = useState(false),
@@ -373,8 +392,8 @@ function App() {
         .catch((e) => setError(message(e))),
     [],
   )
-  const check = useCallback(() => {
-    api<Status>('status')
+  const check = useCallback((force = false) => {
+    api<Status>(force ? 'status?force=true' : 'status')
       .then(setStatus)
       .catch((e) => setError(message(e)))
     api<Account[]>('accounts')
@@ -383,7 +402,7 @@ function App() {
   }, [])
   useEffect(() => {
     api('upstream/check', {})
-      .then(check)
+      .then(() => check(true))
       .catch(() => {})
     const change = () => {
       setHash(location.hash)
@@ -411,13 +430,19 @@ function App() {
       window.removeEventListener('keydown', key)
     }
   }, [])
+  const hasActive = runs.some(active)
   useEffect(() => {
-    const timer = setInterval(refresh, runs.some(active) ? 1100 : 10000)
+    const tick = () => {
+      if (!document.hidden) refresh()
+    }
+    const timer = setInterval(tick, hasActive ? 1500 : 12000)
     return () => clearInterval(timer)
-  }, [runs])
+  }, [hasActive, refresh])
   useEffect(() => {
-    if (page === 'settings') check()
-  }, [page])
+    if (status?.harbor_state !== 'checking' && status?.harbor_state !== 'installing') return
+    const timer = setInterval(() => check(true), 3500)
+    return () => clearInterval(timer)
+  }, [status?.harbor_state, check])
   const running = runs.filter(active).length
   const todo = runs.reduce(
     (n, r) => n + r.trials.filter((t) => t.status !== 'pass' && !r.reviews[t.id]?.resolved).length,
@@ -481,16 +506,27 @@ function App() {
           {nav(13, links.length)}
         </nav>
         <div className="side-bottom">
-          <div className="engine">
+          <a href="#settings" className="engine" title="查看 Harbor 自动更新与运行环境">
             <div className="engine-icon">
               <Layers />
             </div>
             <div>
               <b>Harbor</b>
-              <small>v{status?.harbor || '…'}</small>
+              <small>
+                v{status?.harbor || '…'}
+                {status?.harbor_sha ? ' · ' + status.harbor_sha.slice(0, 7) : ''}
+              </small>
             </div>
-            <i />
-          </div>
+            <i
+              className={
+                status?.harbor_state === 'fallback'
+                  ? 'warn'
+                  : status?.harbor_state === 'checking' || status?.harbor_state === 'installing'
+                    ? 'busy'
+                    : ''
+              }
+            />
+          </a>
         </div>
       </aside>
       <div className="desk">
@@ -502,10 +538,34 @@ function App() {
             <button className="icon hamburger" aria-label="展开导航" onClick={() => setMenu(true)}>
               <Menu />
             </button>
+            <div className="topSwitcher" role="navigation" aria-label="核心评测模式切换">
+              <a
+                href="#ability"
+                className={['ability', 'matrix'].includes(page) ? 'on' : ''}
+              >
+                Agent 评测
+              </a>
+              <a
+                href="#models"
+                className={['models', 'fixed'].includes(page) ? 'on' : ''}
+              >
+                模型评测
+              </a>
+              <a
+                href="#bench"
+                className={['tasks', 'bench', 'importers', 'slides', 'feedback', 'failures', 'compare'].includes(page) ? 'on' : ''}
+              >
+                基准与回流
+              </a>
+              <a
+                href="#studio"
+                className={['studio', 'quality', 'lab'].includes(page) ? 'on' : ''}
+              >
+                实验室
+              </a>
+            </div>
             <div className="crumb">
-              <span>本地工作区</span>
-              <ChevronRight />
-              {current.label}
+              <span>{current.label}</span>
               {page === 'runs' && id && (
                 <>
                   <ChevronRight />
@@ -539,6 +599,7 @@ function App() {
         </header>
         <main>
           <Warning error={error} />
+          <ErrorBoundary key={page}>
           {!loaded ? (
             <Empty>正在读取本地工作区…</Empty>
           ) : page === 'runs' ? (
@@ -573,12 +634,13 @@ function App() {
           ) : page === 'failures' ? (
             <Failures runs={runs} start={setPreset} refresh={refresh} />
           ) : page === 'settings' ? (
-            <Settings status={status} accounts={accounts} reload={check} result={id} />
+            <Settings status={status} accounts={accounts} reload={() => check(true)} result={id} />
           ) : page === 'guide' ? (
             <Guide />
           ) : (
             <Overview runs={runs} start={launch} />
           )}
+          </ErrorBoundary>
         </main>
       </div>
       {preset?.base?.mode && preset.base.mode !== 'agent' ? (

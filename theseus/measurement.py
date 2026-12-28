@@ -2,10 +2,13 @@
 
 import math
 import re
-from statistics import fmean
+from collections import defaultdict
+from statistics import fmean, median
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .cache import MEASURE_CACHE, stat_stamp
+from .check import strip_refs
 from .evidence import retrieve
 from .tasks import read
 
@@ -43,14 +46,22 @@ class Observation(BaseModel):
 
 # Unit, optimization direction (0 = descriptive only), optional scoring reference.
 DEFS = [
-    ("accuracy", "回答准确率", "%", 1, 100, "回答类题目中达到验收标准的比例。仅含有效回答题。"),
+    ("accuracy", "回答准确率", "%", 1, 100, "有效回答类试验中达到验收标准的比例（不含异常）。"),
+    (
+        "effective_accuracy",
+        "回答综合准确率",
+        "%",
+        1,
+        100,
+        "回答类题目通过数 / 计划回答试验数（异常与未完成计 0，消除幸存者偏差）。",
+    ),
     (
         "answer_recall",
         "答案要点召回率",
         "%",
         1,
         100,
-        "仅对关键词或行集合题，按每题答出的标准要点比例取均值。",
+        "仅对关键词或行集合题，按每题答出的标准要点比例取均值（已剔除引用标记）。",
     ),
     (
         "unsupported",
@@ -60,7 +71,23 @@ DEFS = [
         2,
         "仅统计已完成人工事实核验的回答。标为含无依据陈述的数量 / 已核验数。未核验不计。",
     ),
-    ("pass_rate", "任务通过率", "%", 1, 100, "全部有效试验中，奖励至少 1 的比例。含脚本任务。"),
+    ("pass_rate", "任务通过率", "%", 1, 100, "全部有效试验中，奖励至少 1 的比例（不含异常）。"),
+    (
+        "effective_pass_rate",
+        "任务综合通过率",
+        "%",
+        1,
+        100,
+        "通过试验数 / 计划试验总数（异常与缺失计 0，消除幸存者偏差）。",
+    ),
+    (
+        "macro_pass_rate",
+        "按题宏平均通过率",
+        "%",
+        1,
+        100,
+        "先按每道任务计算通过率，再跨任务等权平均，防止单题多采样失衡。",
+    ),
     ("success", "执行成功率", "%", 1, 100, "有效判分试验占计划试验的比例，异常和缺失均计入分母。"),
     ("mean_reward", "平均奖励", "", 1, 1, "原始有效奖励的均值。不同奖励尺度不宜直接比较。"),
     (
@@ -117,7 +144,23 @@ DEFS = [
         "token/s",
         1,
         35,
-        "逐题输出 token / 模型请求总时长，包含等待和服务端计入的推理 token。",
+        "逐题输出 token / 模型请求总时长（端到端吞吐，含首段等待）。",
+    ),
+    (
+        "decode_tps",
+        "纯解码速度",
+        "token/s",
+        1,
+        45,
+        "剔除首段延迟后的纯输出生成速率（或 Ollama 服务端 eval_duration 速率）。",
+    ),
+    (
+        "tpot",
+        "单 Token 解码延迟",
+        "ms",
+        -1,
+        35,
+        "每输出一个 token 的平均解码间隔（TPOT，越小越流畅）。",
     ),
     ("cps", "平均文本速度", "字符/s", 1, 20, "实际回答字符数 / 请求总时长。"),
     (
@@ -174,24 +217,74 @@ DEFINITIONS = [
 ]
 
 
-def citations(text):
-    return list(
-        dict.fromkeys(
-            re.findall(r"\[ref:([\w.-]+)\]", text)
-            + [s.rstrip(".,;。，；") for s in re.findall(r'https?://[^\s<>\]\)）"\x27]+', text)]
-        )
-    )
+_URL_TRAIL = ".,;。，；、】」》”’`!?:)"
+
+
+def _clean_url(raw: str) -> str:
+    url = raw
+    while url and url[-1] in _URL_TRAIL:
+        if url[-1] == ")" and url.count("(") >= url.count(")"):
+            break
+        url = url[:-1]
+    return url.rstrip("/")
+
+
+def citations(text, known_ids=None):
+    found = [m.strip() for m in re.findall(r"\[ref:\s*([A-Za-z0-9_.-]+)\s*\]", text, re.I)]
+    if known_ids:
+        known = {k.casefold(): k for k in known_ids}
+        for m in re.findall(r"\[([A-Za-z0-9_.-]+)\]", text):
+            if m.casefold() in known:
+                found.append(known[m.casefold()])
+    urls = [_clean_url(s) for s in re.findall(r'https?://[^\s<>\]"’\'、，。；】」》）]+', text)]
+    return list(dict.fromkeys(x for x in [*found, *urls] if x))
+
+
+def _step_text(message):
+    if isinstance(message, str):
+        return message
+    if isinstance(message, list):
+        parts = [
+            str(p.get("text", ""))
+            for p in message
+            if isinstance(p, dict) and p.get("text") is not None
+        ]
+        return "\n".join(parts) if parts else None
+    return None
 
 
 def measurement(path, trial, case, spec, prices=None):
+    eff_price = prices if prices is not None else spec.get("price")
+    price_key = (
+        prices is not None,
+        tuple(sorted(eff_price.items())) if isinstance(eff_price, dict) else None,
+    )
+    cache_key = None
+    if (path / "result.json").is_file() and spec.get("provider") != "submit":
+        cache_key = (
+            str(path),
+            case["id"],
+            case.get("version"),
+            trial.get("score"),
+            trial.get("status"),
+            stat_stamp(path / "agent/telemetry.json"),
+            stat_stamp(path / "agent/trajectory.json"),
+            stat_stamp(path / "verifier/check.json"),
+            price_key,
+        )
+        cached = MEASURE_CACHE.get(cache_key)
+        if cached is not None:
+            return dict(cached, values=dict(cached["values"]), meta=dict(cached["meta"]))
     events = read(path / "agent/telemetry.json", {}) or {}
     calls = events.get("calls", [])
     trace = read(path / "agent/trajectory.json", {}) or {}
     steps = [s for s in trace.get("steps", []) if s.get("source") == "agent"]
-    reply = steps[-1].get("message") if steps else None
+    reply = _step_text(steps[-1].get("message")) if steps else None
     check = read(path / "verifier/check.json", {}) or {}
     if isinstance(check.get("actual"), str):
         reply = check["actual"]
+    elif check.get("oversize"):
+        reply = None
     manual = spec.get("provider") == "submit"
     override = spec.get("observations", {}).get(case["id"], {}) if manual else {}
     external = spec.get("provider") == "service"
@@ -208,7 +301,13 @@ def measurement(path, trial, case, spec, prices=None):
         error_rate=0 if valid else 100,
         tools=sum(len(s.get("tool_calls") or []) for s in steps) if steps and not manual else None,
     )
-    meta = dict(source="无计时", price="无价格", model=spec.get("model") or "", retrieval="未检索")
+    meta = dict(
+        source="无计时",
+        price="无价格",
+        model=spec.get("model") or "",
+        retrieval="未检索",
+        answer_task=bool(answer),
+    )
     if calls:
         v.update(
             latency=sum(c["elapsed_ms"] for c in calls),
@@ -240,61 +339,109 @@ def measurement(path, trial, case, spec, prices=None):
         v["cache"] = None
     if v["input"] is not None and v["output"] is not None:
         v["tokens"] = v["input"] + v["output"]
-    cost = override.get("cost_usd") if manual else trial.get("cost")
-    if cost is None and calls and all(c.get("cost_usd") is not None for c in calls):
-        cost = sum(c["cost_usd"] for c in calls)
-    price = prices or spec.get("price")
-    if cost is not None:
-        meta["price"] = "导入费用" if manual else "提供方费用"
-    elif price and v.get("tokens") is not None:
-        cached = v.get("cache") or 0
+    provider_cost = override.get("cost_usd") if manual else trial.get("cost")
+    if provider_cost is None and calls and all(c.get("cost_usd") is not None for c in calls):
+        provider_cost = sum(c["cost_usd"] for c in calls)
+    # Explicit per-analysis user price override takes precedence; otherwise prefer provider cost.
+    price = prices if prices is not None else spec.get("price")
+    cost = None
+    if prices is not None and v.get("tokens") is not None:
+        cached = max(0, v.get("cache") or 0)
+        uncached = max(0, v["input"] - cached)
         cprice = price.get("cached")
         cost = (
-            (v["input"] - cached) * price["input"]
+            uncached * price["input"]
+            + cached * (price["input"] if cprice is None else cprice)
+            + v["output"] * price["output"]
+        ) / 1e6
+        meta["price"] = "自定义估算"
+    elif provider_cost is not None:
+        cost = provider_cost
+        meta["price"] = "导入费用" if manual else "提供方费用"
+    elif price and v.get("tokens") is not None:
+        cached = max(0, v.get("cache") or 0)
+        uncached = max(0, v["input"] - cached)
+        cprice = price.get("cached")
+        cost = (
+            uncached * price["input"]
             + cached * (price["input"] if cprice is None else cprice)
             + v["output"] * price["output"]
         ) / 1e6
         meta["price"] = "自定义估算"
     v["cost"] = cost
     refs = override.get("citations")
+    known_doc_ids = list((case.get("documents") or {}).keys())
     if isinstance(reply, str):
         v["length"] = len(reply)
         if refs is None:
-            refs = citations(reply)
+            refs = citations(reply, known_ids=known_doc_ids)
     if case.get("rule") in ("keywords", "set") and isinstance(reply, str):
+        clean_reply = (
+            strip_refs(reply) if (case.get("documents") or "[ref:" in reply.lower()) else reply
+        )
         keys = {k.strip() for k in case["expected"].splitlines() if k.strip()}
         if case["rule"] == "keywords":
-            hits = sum(k.casefold() in reply.casefold() for k in keys)
+            hits = sum(k.casefold() in clean_reply.casefold() for k in keys)
         else:
-            hits = len(keys & {k.strip() for k in reply.splitlines()})
+            hits = len(keys & {k.strip() for k in clean_reply.splitlines() if k.strip()})
         if keys:
             v["answer_recall"] = 100 * hits / len(keys)
     if external:
         v["tools"] = len(override["tools"]) if override.get("tools") is not None else None
         v["calls"] = override.get("model_calls")
-        if v.get("ttft") is None and override.get("first_token_ms") is not None:
-            v["ttft"] = override["first_token_ms"]
-            meta["source"] = "总耗时实测 · 首段由 Agent 上报"
+        rep_ttft = override.get("first_token_ms")
+        if v.get("ttft") is None and rep_ttft is not None:
+            if v.get("latency") is None or rep_ttft <= v["latency"]:
+                v["ttft"] = rep_ttft
+                meta["source"] = "总耗时实测 · 首段由 Agent 上报"
         meta["tools"] = override.get("tools")
     if refs is not None:
         refs = list(dict.fromkeys(refs))
         v["refs"] = len(refs)
         meta["citations"] = refs
-    if v.get("latency"):
+    if v.get("latency") and v["latency"] > 0:
         for raw, out in (("length", "cps"), ("output", "tps")):
             if v.get(raw) is not None:
                 v[out] = v[raw] * 1000 / v["latency"]
+    # Pure decode speed & TPOT (excludes TTFT / cold setup).
+    if v.get("output") and v["output"] > 0 and calls:
+        eval_ns = sum(
+            (c.get("server") or {}).get("eval_duration") or 0
+            for c in calls
+            if isinstance(c.get("server"), dict)
+        )
+        if eval_ns > 0 and all((c.get("server") or {}).get("eval_duration") for c in calls):
+            gen_ms = eval_ns / 1e6
+        else:
+            spans = [
+                c["last_text_ms"] - c["first_token_ms"]
+                for c in calls
+                if c.get("first_token_ms") is not None
+                and c.get("last_text_ms") is not None
+                and c["last_text_ms"] > c["first_token_ms"]
+            ]
+            gen_ms = sum(spans) if len(spans) == len(calls) else 0
+        if gen_ms > 0:
+            v["decode_tps"] = v["output"] * 1000 / gen_ms
+            v["tpot"] = gen_ms / max(v["output"] - 1, 1)
     found = override.get("retrieved")
     if found is not None:
         meta["retrieval"] = "Agent 上报" if external else "导入检索"
     elif external:
         meta["retrieval"] = "Agent 未上报"
-    elif case.get("retrieved") is not None and calls and not manual:
+    elif case.get("retrieved") is not None and not manual:
         found = case["retrieved"]
-        meta["retrieval"] = "任务检索"
+        meta["retrieval"] = "任务冻结检索"
     elif case.get("documents") and calls and not manual and spec.get("provider") != "classifier":
-        found = retrieve(case["prompt"], case["documents"], case.get("top_k", 3))
-        meta["retrieval"] = "本地 BM25"
+        frozen_ret = read(
+            path.parent.parent.parent / "dataset" / case["id"] / "theseus-retrieval.json", {}
+        )
+        if isinstance(frozen_ret, dict) and frozen_ret.get("retrieved") is not None:
+            found = frozen_ret["retrieved"]
+            meta["retrieval"] = "任务冻结检索"
+        else:
+            found = retrieve(case.get("prompt", ""), case["documents"], case.get("top_k", 3))
+            meta["retrieval"] = "本地 BM25"
     gold = set(case.get("relevant") or [])
     if found is not None:
         found = list(dict.fromkeys(found))
@@ -309,15 +456,20 @@ def measurement(path, trial, case, spec, prices=None):
                 mrr=next((1 / i for i, k in enumerate(found, 1) if k in gold), 0),
             )
     if refs is not None and gold:
-        matched = len(gold.intersection(refs))
+        gold_ci = {g.casefold() for g in gold}
+        matched = sum(1 for r in refs if r.casefold() in gold_ci)
         v.update(
             citation_recall=100 * matched / len(gold),
             citation_precision=100 * matched / max(len(refs), 1),
         )
-    return dict(id=trial["id"], task=case["id"], values=v, meta=meta)
+    out = dict(id=trial["id"], task=case["id"], values=v, meta=meta)
+    if cache_key is not None:
+        MEASURE_CACHE.set(cache_key, out)
+        return dict(out, values=dict(v), meta=dict(meta))
+    return out
 
 
-def aggregate(rows, planned):
+def aggregate(rows, planned, planned_answer=None):
     def values(k):
         return [r["values"][k] for r in rows if r["values"].get(k) is not None]
 
@@ -328,15 +480,39 @@ def aggregate(rows, planned):
     for key, *_ in DEFS:
         data = values(key)
         out[key] = metric(fmean(data) if data else None, len(data))
-    for key, raw, pct in [
-        ("p50", "latency", 0.5),
-        ("p95", "latency", 0.95),
-        ("ttft95", "ttft", 0.95),
-    ]:
+    lat_vs = sorted(values("latency"))
+    out["p50"] = metric(median(lat_vs) if lat_vs else None, len(lat_vs))
+    for key, raw, pct in [("p95", "latency", 0.95), ("ttft95", "ttft", 0.95)]:
         vs = sorted(values(raw))
         out[key] = metric(vs[math.ceil(len(vs) * pct) - 1] if vs else None, len(vs))
     passed = sum(x == 100 for x in values("pass_rate"))
-    out["success"] = metric(100 * len(values("pass_rate")) / planned if planned else None, planned)
+    valid_count = len(values("pass_rate"))
+    out["success"] = metric(min(100.0, 100 * valid_count / planned) if planned else None, planned)
+    out["effective_pass_rate"] = metric(
+        min(100.0, 100 * passed / planned) if planned else None, planned
+    )
+    ans_passed = sum(x == 100 for x in values("accuracy"))
+    ans_total = (
+        planned_answer
+        if planned_answer is not None
+        else (
+            planned
+            if any((r.get("meta") or {}).get("answer_task", True) for r in rows)
+            and values("accuracy")
+            else 0
+        )
+    )
+    out["effective_accuracy"] = metric(
+        min(100.0, 100 * ans_passed / ans_total) if ans_total else None, ans_total
+    )
+    by_task = defaultdict(list)
+    for r in rows:
+        pr = r["values"].get("pass_rate")
+        if pr is not None and r.get("task"):
+            by_task[r["task"]].append(pr)
+    out["macro_pass_rate"] = metric(
+        fmean(fmean(v) for v in by_task.values()) if by_task else None, len(by_task)
+    )
     for key, raw in [("total_cost", "cost"), ("per_pass", "cost"), ("tokens_per_pass", "tokens")]:
         vals = values(raw)
         divisor = 1 if key == "total_cost" else passed

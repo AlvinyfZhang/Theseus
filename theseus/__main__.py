@@ -17,11 +17,13 @@ def main():
     serve = sub.add_parser("serve")
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--open", action="store_true")
-    for name in ("doctor", "prepare", "tasks", "history"):
+    for name in ("doctor", "prepare", "tasks", "history", "update"):
         sub.add_parser(name)
     run = sub.add_parser("run")
     run.add_argument("tasks", nargs="+", help="task ids, or all")
     run.add_argument("--agent", choices=engine.PROVIDERS, default="oracle")
+    run.add_argument("--harbor-agent", default="")
+    run.add_argument("--harbor-env", default="")
     run.add_argument("--mode", choices=("agent", "direct", "fixed"), default="agent")
     run.add_argument("--raw", action="store_true")
     run.add_argument("--connection", default="")
@@ -64,7 +66,11 @@ def main():
         case "doctor" | "prepare":
             if args.command == "prepare":
                 runtime.prepare()
-            print(dump(runtime.health()))
+            print(dump(runtime.health(force=True)))
+        case "update":
+            from . import upstream
+
+            print(dump(upstream.check()))
         case "tasks":
             for t in catalog().values():
                 print(t["id"], t["title"], t["rule"], sep="\t")
@@ -114,6 +120,8 @@ def main():
                     raw=args.raw,
                     connection=args.connection,
                     provider=args.agent,
+                    harbor_agent=args.harbor_agent,
+                    harbor_env=args.harbor_env,
                     tasks=tasks,
                     samples=args.k,
                     parallel=args.n,

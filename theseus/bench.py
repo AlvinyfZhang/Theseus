@@ -44,7 +44,7 @@ class Profile(Contract):
     source: str = Field(default="", max_length=500)
     revision: str = Field(default="", max_length=200)
     criteria: str = Field(default="", max_length=3000)
-    tasks: list[TaskId] = Field(min_length=1, max_length=100)
+    tasks: list[TaskId] = Field(min_length=1, max_length=2000)
     reviewers: list[Name] = Field(default_factory=list, max_length=10)
 
     @model_validator(mode="after")
@@ -422,6 +422,8 @@ def publish(key: str, req: Publish):
                 req.version,
             )
         except ValueError:
+            with suppress(ValueError):
+                _git(root, "reset", "--quiet", "HEAD", "--", req.version)
             shutil.rmtree(target, ignore_errors=True)
             raise
         release["commit"] = _git(root, "rev-parse", "HEAD")
@@ -671,23 +673,61 @@ def trace_summary(ticket):
     events = events if isinstance(events, list) else []
     calls = Counter()
     failed = []
+    taxonomy = Counter()
+    prev_sig = None
+    consecutive_repeats = 0
     for i, s in enumerate(events, 1):
         if not isinstance(s, dict):
             continue
+        step_sigs = []
         for t in s.get("tool_calls") or []:
             if isinstance(t, dict):
-                calls[str(t.get("function_name") or str(t.get("function") or "工具")[:80])] += 1
+                fn = str(t.get("function_name") or str(t.get("function") or "工具")[:80])
+                calls[fn] += 1
+                step_sigs.append(
+                    (
+                        fn,
+                        json.dumps(t.get("arguments", ""), sort_keys=True, ensure_ascii=False)[
+                            :160
+                        ],
+                    )
+                )
+        if step_sigs:
+            sig = tuple(step_sigs)
+            if sig == prev_sig:
+                consecutive_repeats += 1
+                taxonomy["loop_repeat"] += 1
+            prev_sig = sig
+        msg = s.get("message") or s.get("content") or ""
+        if (
+            (s.get("source") or s.get("role")) in ("agent", "assistant")
+            and not str(msg).strip()
+            and not step_sigs
+        ):
+            taxonomy["empty_reply"] += 1
         observation = s.get("observation")
-        output = lib.dump(observation or s.get("error") or "")
-        if s.get("error") or re.search(
-            r"Exit [1-9][0-9]*\b|timed out|Traceback \(most recent|Exception:", output, re.I
+        err = s.get("error")
+        out_str = json.dumps(observation or err or "", ensure_ascii=False)
+        if err or re.search(
+            r"Exit [1-9][0-9]*\b|timed out|Traceback \(most recent|Exception:|"
+            r"is_error[\"']?\s*:\s*true|OOMKilled|SIGKILL",
+            out_str,
+            re.I,
         ):
             failed.append(i)
+            if re.search(r"timed out|timeout", out_str, re.I):
+                taxonomy["timeout"] += 1
+            elif re.search(r"Invalid format|JSONDecodeError|parse error", out_str, re.I):
+                taxonomy["format_error"] += 1
+            else:
+                taxonomy["tool_error"] += 1
     return dict(
         turns=len(events),
         calls=sum(calls.values()),
         failures=failed,
-        repeats=sum(max(n - 1, 0) for n in calls.values()),
+        repeats=consecutive_repeats,
+        tools=dict(calls),
+        taxonomy=dict(taxonomy),
     )
 
 
@@ -860,7 +900,7 @@ def convert(key: str, req: Convert):
         if row["status"] != "approved" or row["task"]:
             raise ValueError("请先完成评审，已转题的样本只可转一次")
         b = _get(db, req.benchmark) if req.benchmark else None
-        if b and len(b["profile"]["tasks"]) >= 100 and req.task_id not in b["profile"]["tasks"]:
+        if b and len(b["profile"]["tasks"]) >= 2000 and req.task_id not in b["profile"]["tasks"]:
             raise ValueError("题集已满，请选择其他题集")
         s = row["item"]
         if s["rule"] == "native":
@@ -878,8 +918,13 @@ def convert(key: str, req: Convert):
         return row
 
 
-def _training(fmt, minimum, category):
+def _training(fmt, minimum, category, decontaminate=False):
     seen = set()
+    secret_re = re.compile(
+        r"(?i)(bearer\s+\S{10,}|sk-[\w-]{12,}|ghp_\w+|github_pat_\w+|"
+        r"AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[0-9A-Za-z-]{10,}|"
+        r"-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,})"
+    )
     for row in sorted(inbox(), key=lambda r: -r["item"]["quality"]):
         s = row["item"]
         if (
@@ -889,9 +934,14 @@ def _training(fmt, minimum, category):
             or (category and category != s["category"])
             or s["rule"] == "native"
             or not s["expected"]
+            or (decontaminate and row.get("task"))
         ):
             continue
         prompt = s["prompt"]
+        if s.get("documents") and fmt in ("sft", "dpo"):
+            from .evidence import evidence_prompt
+
+            prompt = evidence_prompt(_case(s, "train-" + row["id"]))
         chosen = s["expected"]
         if fmt == "dpo":
             if s["kind"] != "bad" or not s["actual"] or lib.matches(s["actual"], chosen, s["rule"]):
@@ -907,7 +957,7 @@ def _training(fmt, minimum, category):
         else:
             record = _case(s, row.get("task") or "sample-" + row["id"]).model_dump()
         text = lib.dump(record)
-        if re.search(r"(?i)(bearer\s+\S{10,}|sk-[\w-]{12,}|ghp_\w+|github_pat_\w+)", text):
+        if secret_re.search(text):
             continue
         signature = " ".join(prompt.split()).casefold()
         if signature not in seen:
@@ -916,8 +966,13 @@ def _training(fmt, minimum, category):
 
 
 @router.get("/feedback/export/{fmt}")
-def training(fmt: Literal["sft", "dpo", "tasks"], minimum: int = 4, category: str = ""):
-    rows = list(_training(fmt, minimum, category))
+def training(
+    fmt: Literal["sft", "dpo", "tasks"],
+    minimum: int = 4,
+    category: str = "",
+    decontaminate: bool = False,
+):
+    rows = list(_training(fmt, minimum, category, decontaminate=decontaminate))
     if not rows:
         raise ValueError("无符合授权、评审、质量与去重条件的样本")
     return _download(

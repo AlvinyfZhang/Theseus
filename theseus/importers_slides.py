@@ -83,8 +83,11 @@ def pptx_slide(raw, page):
             raise ValueError("演示文稿解压后超出 90 MB")
 
         def read_xml(name):
-            data = z.read(name)
-            if len(data) > 6_000_000 or re.search(b"<!DOCTYPE|<!ENTITY", data, re.I):
+            with z.open(name) as src:
+                data = src.read(6_000_001)
+            if len(data) > 6_000_000 or re.search(
+                b"<!DOCTYPE|<!ENTITY", data.replace(b"\x00", b""), re.I
+            ):
                 raise ValueError("不接受自定义实体或超大 XML")
             return ET.fromstring(data)
 
@@ -123,7 +126,9 @@ def pptx_slide(raw, page):
                 for s in read_xml(part).findall(".//{*}sp"):
                     ph = s.find(".//{*}ph")
                     if ph is not None:
-                        templates[ph.get("idx", "0")] = s
+                        templates[(ph.get("type", ""), ph.get("idx", ""))] = s
+                        if ph.get("idx"):
+                            templates.setdefault(("", ph.get("idx", "")), s)
         boxes = []
         warnings = [
             "PPTX 浏览器投影仅重建常用文本框、矩形和位图。主题、字体、组合、动画、图表等可能与 PowerPoint 不一致，请对照原件复核。"
@@ -140,7 +145,9 @@ def pptx_slide(raw, page):
             title = ph is not None and ph.get("type", "") in ("title", "ctrTitle")
             tr = sp.find("{*}spPr/{*}xfrm")
             if tr is None and ph is not None:
-                template = templates.get(ph.get("idx", "0"))
+                template = templates.get((ph.get("type", ""), ph.get("idx", ""))) or templates.get(
+                    ("", ph.get("idx", ""))
+                )
                 if template is not None:
                     tr = template.find("{*}spPr/{*}xfrm")
             if tr is None:
@@ -343,24 +350,26 @@ async def vision(key: str, request: Judge):
                 p.kill()
                 await p.wait()
     try:
-        answer, usage = parse_cli("codex", raw.decode())
-        values = json.loads(answer.strip().removeprefix("```json").removesuffix("```").strip())
+        answer, usage = parse_cli("codex", raw.decode(errors="replace"))
+        clean = re.sub(r"^```(?:json)?\s*|\s*```$", "", answer.strip(), flags=re.I)
+        values = json.loads(clean)
         scores = {k: float(values[k]) for k in ("content", "layout", "fit", "hierarchy")}
         if not all(0 <= v <= 100 for v in scores.values()) or not isinstance(
             values["evidence"], str
         ):
             raise ValueError
-        data = tasks.read(path / "result.json")
-        data.update(
-            review=dict(
-                **scores,
-                evidence=values["evidence"][:4000],
-                input=usage[0],
-                output=usage[1],
-                reference=request.reference,
+        with tasks.file_lock("slides.lock"):
+            data = tasks.read(path / "result.json")
+            data.update(
+                review=dict(
+                    **scores,
+                    evidence=values["evidence"][:4000],
+                    input=usage[0] if usage else None,
+                    output=usage[1] if usage else None,
+                    reference=request.reference,
+                )
             )
-        )
-        tasks.save(path / "result.json", data)
+            tasks.save(path / "result.json", data)
         return data["review"]
     except (RuntimeError, TypeError, ValueError, KeyError) as exc:
         raise ValueError("Codex 未返回有效的四维验收结果，请检查登录状态与模型能力") from exc

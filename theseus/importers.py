@@ -73,9 +73,10 @@ class Stage(Input):
     profile: str = Field(pattern=r"^[a-z][a-z0-9-]{0,24}$")
     mode: Literal["hub", "archive", "records"]
     name: str = Field(min_length=1, max_length=64)
+    dataset_ref: str = Field(default="", pattern=r"^([a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+)?$")
     revision: str = Field(default="latest", pattern=r"^[A-Za-z0-9_:.-]{1,80}$")
     offset: int = Field(default=0, ge=0, le=50000)
-    limit: int = Field(default=1, ge=1, le=100)
+    limit: int = Field(default=1, ge=1, le=2000)
     payload: str = Field(default="", max_length=34_000_000)
     mapping: dict[str, str] = Field(default_factory=dict, max_length=10)
 
@@ -134,7 +135,7 @@ async def hub_stage(spec, source):
     from harbor.registry.client.package import PackageDatasetClient
     from harbor.tasks.client import TaskClient
 
-    name = HUB[spec.profile][1]
+    name = spec.dataset_ref or HUB[spec.profile][1]
     ref = f"{name}@{spec.revision}"
     try:
         md = await asyncio.wait_for(PackageDatasetClient().get_dataset_metadata(ref), timeout=45)
@@ -163,11 +164,13 @@ async def hub_stage(spec, source):
 
 
 def unpack(payload, source):
+    max_bytes = 200 * 1024 * 1024
+    written = 0
     try:
         raw = base64.b64decode(payload, validate=True)
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
             entries = z.infolist()
-            if len(entries) > 10000 or sum(i.file_size for i in entries) > 200 * 1024 * 1024:
+            if len(entries) > 10000 or sum(i.file_size for i in entries) > max_bytes:
                 raise ValueError("归档过大，最多 1 万个文件、解压后 200 MiB")
             for item in entries:
                 name = PurePosixPath(item.filename)
@@ -191,7 +194,11 @@ def unpack(payload, source):
                 path = source / name
                 path.parent.mkdir(exist_ok=True, parents=True)
                 with z.open(item) as src, path.open("xb") as target:
-                    shutil.copyfileobj(src, target)
+                    while chunk := src.read(65536):
+                        written += len(chunk)
+                        if written > max_bytes:
+                            raise ValueError("归档解压实际体积超出 200 MiB 上限")
+                        target.write(chunk)
                 if mode & 0o111 or path.suffix == ".sh":
                     path.chmod(0o700)
     except (zipfile.BadZipFile, OSError, NotImplementedError, RuntimeError) as exc:
@@ -210,21 +217,24 @@ def staged_task(item, path, spec, source_info):
     from harbor.models.task.task import Task
 
     cfg = tomllib.loads((item / "task.toml").read_text())
-    if (
-        cfg.get("steps")
-        or not (item / "instruction.md").is_file()
-        or not (item / "tests/test.sh").is_file()
+    is_multi = bool(cfg.get("steps"))
+    if not is_multi and (
+        not (item / "instruction.md").is_file() or not (item / "tests/test.sh").is_file()
     ):
         raise ValueError(
-            f"{item.name} 不是由 instruction.md、task.toml 和 tests/test.sh 组成的单步任务"
+            f"{item.name} 不是由 instruction.md、task.toml 和 tests/test.sh 组成的有效任务"
         )
     if spec.mode != "records" and any(
         (item / n).exists() for n in ("theseus-simulator.json", "theseus-retrieval.json")
     ):
         raise ValueError("外部任务不能自行覆盖本机模拟器或检索设置")
     original = tasks.digest(item)
-    config = cfg.pop("task", {})
-    source_id = source_info.get("source_id") or config.get("name") or item.name
+    task_section = dict(cfg.get("task") or {})
+    source_id = source_info.get("source_id") or task_section.pop("name", None) or item.name
+    if task_section:
+        cfg["task"] = task_section
+    else:
+        cfg.pop("task", None)
     slug = re.sub("[^a-z0-9-]+", "-", item.name.lower()).strip("-")[:20] or "task"
     key = f"{spec.profile[:12]}-{slug}-{original[:10]}"
     dest = path / key
@@ -236,11 +246,12 @@ def staged_task(item, path, spec, source_info):
     meta = cfg.setdefault("metadata", {})
     if spec.mode != "records":
         meta.setdefault("title", str(source_id)[:90])
-        meta.setdefault(
-            "category", HUB[spec.profile][0] if spec.profile in HUB else EXTERNAL[spec.profile][0]
+        cat = (
+            HUB[spec.profile][0]
+            if spec.profile in HUB
+            else EXTERNAL.get(spec.profile, (spec.name,))[0]
         )
-        # Harbor uses [task].name in preference to the directory name. A local name
-        # must agree with the Theseus manifest or output cannot be joined by key.
+        meta.setdefault("category", cat)
         text = toml.dumps(cfg)
         if tomllib.loads(text) != cfg:
             raise ValueError("任务配置无法无损映射，请检查嵌套 TOML")
@@ -248,9 +259,22 @@ def staged_task(item, path, spec, source_info):
     task = Task(dest)
     if task.name != key:
         raise ValueError("Harbor 任务编号与本地目录不符")
-    vd = tasks.digest(item / "tests")
-    if vd != tasks.digest(dest / "tests"):
-        raise ValueError("转换后判分脚本摘要不一致")
+    vd = tasks.digest(dest / "tests") if (dest / "tests").is_dir() else ""
+    if (item / "tests").is_dir():
+        clean_src = hashlib.sha256()
+        for f in sorted((item / "tests").rglob("*")):
+            if (
+                f.is_file()
+                and not f.is_symlink()
+                and not any(
+                    p in ("__pycache__", ".DS_Store") or p.startswith((".git", ".env"))
+                    for p in f.relative_to(item / "tests").parts
+                )
+            ):
+                clean_src.update(f.relative_to(item / "tests").as_posix().encode() + b"\0")
+                clean_src.update(hashlib.sha256(f.read_bytes()).digest())
+        if clean_src.hexdigest() != vd:
+            raise ValueError("转换后判分脚本摘要不一致")
     return dict(
         id=key,
         title=meta.get("title") or item.name,
@@ -297,12 +321,19 @@ async def stage(spec: Stage):
             cwd=tasks.ROOT,
             env=dict(os.environ, THESEUS_HOME=str(tasks.HOME), HARBOR_TELEMETRY="0"),
         )
-        msg, _ = await proc.communicate(spec.model_dump_json().encode())
-        if proc.returncode:
+        try:
+            msg, _ = await asyncio.wait_for(
+                proc.communicate(spec.model_dump_json().encode()), timeout=420
+            )
+        except TimeoutError as exc:
+            proc.kill()
+            await proc.wait()
+            raise ValueError("新版 Harbor 导入超时，请检查网络后重试") from exc
+        if proc.returncode or not msg.strip():
             raise ValueError("新版 Harbor 导入失败，请核对任务格式及网络")
         import json
 
-        info = json.loads(msg.decode().splitlines()[-1])
+        info = json.loads(msg.decode(errors="replace").splitlines()[-1])
         if "error" in info:
             raise ValueError(info["error"])
         return tasks.read(directory(info["uid"]) / "manifest.json")
@@ -310,7 +341,8 @@ async def stage(spec: Stage):
 
 
 async def _stage(spec: Stage):
-    if not spec.name.strip() or spec.profile not in (HUB | NAMES):
+    valid_profiles = set(HUB) | set(NAMES) | ({"custom-hub"} if spec.dataset_ref else set())
+    if not spec.name.strip() or spec.profile not in valid_profiles:
         raise ValueError("请提供有效名称和来源")
     uid = uuid.uuid4().hex[:12]
     folder = root() / uid
@@ -320,7 +352,7 @@ async def _stage(spec: Stage):
     total = None
     info = {}
     try:
-        if spec.mode == "hub" and spec.profile in HUB:
+        if spec.mode == "hub" and (spec.profile in HUB or spec.dataset_ref):
             origin, revision, total, info = await hub_stage(spec, source)
         elif spec.mode == "archive" and spec.profile in (HUB | EXTERNAL):
             origin = "ZIP · " + spec.profile

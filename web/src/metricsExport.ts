@@ -67,7 +67,10 @@ export function printable(d: Sheet, colors: string[], scope: string, category: s
             return v == null
               ? '<td>— <small>没有完整数据</small></td>'
               : '<td><strong>' +
-                  esc(v.toLocaleString('zh-CN', { maximumSignificantDigits: 9 })) +
+                  esc(
+                    v.toLocaleString('zh-CN', { maximumSignificantDigits: 9 }) +
+                      (m.unit === '%' ? '%' : m.unit ? ' ' + m.unit : ''),
+                  ) +
                   '</strong><small> n = ' +
                   samples +
                   '</small><div><span style="background:' +

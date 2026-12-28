@@ -46,6 +46,8 @@ export type Run = {
   name: string
   tasks: string[]
   provider: string
+  harbor_agent?: string
+  harbor_env?: string
   parallel: number
   samples: number
   model: string
@@ -104,6 +106,9 @@ export type Status = {
   compose: string
   image: string
   harbor: string
+  harbor_state?: string
+  harbor_sha?: string
+  harbor_restart?: boolean
   codex: string
   chatgpt: boolean
   claude: string
@@ -121,6 +126,7 @@ export type Start = {
   provider?: string
 }
 export const providers: Record<string, string> = {
+  harbor: 'Harbor 原生 Agent',
   ollama: 'Ollama 本机',
   service: '外部 Agent 服务',
   mlx: '本地 MLX 微调',

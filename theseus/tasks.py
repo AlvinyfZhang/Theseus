@@ -1,16 +1,18 @@
+import fcntl
 import hashlib
 import json
 import os
 import re
 import shutil
 import tempfile
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .check import matches
-from .evidence import evidence_prompt
+from .evidence import evidence_prompt, retrieve
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = Path(os.getenv("THESEUS_HOME", ROOT / ".theseus")).expanduser().resolve()
@@ -25,9 +27,27 @@ def dump(data):
 
 def save(path, data):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as f:
-        f.write(dump(data))
-    os.replace(f.name, path)
+    payload = dump(data)
+    tmp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as f:
+            tmp_name = f.name
+            f.write(payload)
+            f.flush()
+        os.replace(tmp_name, path)
+        tmp_name = None
+    finally:
+        if tmp_name:
+            with suppress(OSError):
+                os.unlink(tmp_name)
+
+
+@contextmanager
+def file_lock(name: str):
+    HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (HOME / name).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def read(path, default=None):
@@ -90,6 +110,16 @@ memory_mb = 512
             path / "tests/spec.json",
             dict(expected=self.expected, rule=self.rule, evidence=bool(self.documents)),
         )
+        if self.documents:
+            save(
+                path / "theseus-retrieval.json",
+                dict(
+                    documents=self.documents,
+                    relevant=self.relevant,
+                    top_k=self.top_k,
+                    retrieved=retrieve(self.prompt, self.documents, self.top_k),
+                ),
+            )
         shutil.copyfile(ROOT / "theseus/check.py", path / "tests/check.py")
         (path / "tests/test.sh").write_text("#!/bin/bash\nset -eu\npython -I /tests/check.py\n")
         (path / "solution/answer.txt").write_text(self.expected)
@@ -111,7 +141,7 @@ def examples():
 def digest(path):
     h = hashlib.sha256()
     for f in sorted(path.rglob("*")):
-        if f.is_file():
+        if f.is_file() and not f.is_symlink():
             h.update(f.relative_to(path).as_posix().encode() + b"\0")
             h.update(hashlib.sha256(f.read_bytes()).digest())
     return h.hexdigest()
@@ -129,11 +159,22 @@ def catalog():
             name = directory.name
             if not re.fullmatch(ID, name) or name in table or directory.is_symlink():
                 continue
+            toml_path = directory / "task.toml"
+            instr_path = directory / "instruction.md"
+            test_path = directory / "tests/test.sh"
+            if toml_path.is_symlink() or instr_path.is_symlink() or test_path.is_symlink():
+                continue
             try:
-                info = tomllib.loads((directory / "task.toml").read_text())
+                info = tomllib.loads(toml_path.read_text())
                 meta = info.get("metadata", {})
-                prompt = (directory / "instruction.md").read_text()
-                if not (directory / "tests/test.sh").is_file() or info.get("steps"):
+                steps = info.get("steps") or []
+                if instr_path.is_file():
+                    prompt = instr_path.read_text()
+                elif steps:
+                    prompt = f"Harbor 多步骤任务（{len(steps)} 步）"
+                else:
+                    continue
+                if not test_path.is_file() and not steps:
                     continue
             except (OSError, ValueError, AttributeError):
                 continue
@@ -150,6 +191,7 @@ def catalog():
                 prompt=prompt,
                 category=str(meta.get("category") or "Harbor"),
                 rule="native",
+                multi_step=bool(steps),
                 text_answer=prompt.rstrip().endswith(OUTPUT),
                 source="builtin" if base.parent == ROOT / "examples" else "native",
             )
@@ -157,18 +199,19 @@ def catalog():
 
 
 def import_cases(items, edit=False):
-    if not 1 <= len(items) <= 100 or len({c.id for c in items}) != len(items):
-        raise ValueError("一次导入 1–100 道题，编号不可重复")
-    table = catalog()
-    custom = {k: v for k, v in table.items() if v["source"] == "custom"}
-    for c in items:
-        if (edit and c.id not in custom) or (not edit and c.id in table):
-            raise ValueError(f"{c.id} 已存在或不能编辑，请更换编号")
-        custom[c.id] = c.model_dump()
-    save(
-        HOME / "custom.json",
-        [{k: v for k, v in c.items() if k != "source"} for c in custom.values()],
-    )
+    if not 1 <= len(items) <= 2000 or len({c.id for c in items}) != len(items):
+        raise ValueError("一次导入 1–2000 道题，编号不可重复")
+    with file_lock("custom.lock"):
+        table = catalog()
+        custom = {k: v for k, v in table.items() if v["source"] == "custom"}
+        for c in items:
+            if (edit and c.id not in custom) or (not edit and c.id in table):
+                raise ValueError(f"{c.id} 已存在或不能编辑，请更换编号")
+            custom[c.id] = c.model_dump()
+        save(
+            HOME / "custom.json",
+            [{k: v for k, v in c.items() if k != "source"} for c in custom.values()],
+        )
 
 
 def freeze(task, dest):

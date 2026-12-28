@@ -2,8 +2,10 @@
 
 import base64
 import json
+import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -147,8 +149,21 @@ def perform():
             + " 2>&1 | head -c 12000",
             timeout=22,
         )
-    if (root / "data/console.log").is_file() and not (root / "data/console.log").is_symlink():
-        output += cmd("tail", "-c", "6000", str(root / "data/console.log"))
+    log_path = root / "data/console.log"
+    try:
+        fd = os.open(log_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            st = os.fstat(fd)
+            if stat.S_ISREG(st.st_mode):
+                if st.st_size > 6000:
+                    os.lseek(fd, st.st_size - 6000, os.SEEK_SET)
+                tail_txt = os.read(fd, 6000).decode("utf-8", errors="replace")
+                if tail_txt:
+                    output = (output + "\n" + tail_txt) if output else tail_txt
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
     return dict(
         status=state(),
         log=output,

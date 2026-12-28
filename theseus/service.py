@@ -51,9 +51,12 @@ class Result(Observation):
 
 def payload(config, case, trial, instruction):
     # Do not leak gold annotations, solutions, or precomputed BM25 candidates.
+    prompt = case["prompt"].rstrip().removesuffix(tasks.OUTPUT)
+    if case.get("documents") and "\n<evidence>\n" in prompt:
+        prompt = prompt.rsplit("\n<evidence>\n", 1)[0]
     body = {
         "trial": trial,
-        "question": case["prompt"].rstrip().removesuffix(tasks.OUTPUT).split("\n<evidence>\n")[0],
+        "question": prompt,
         "instruction": instruction,
     }
     if config.send_documents:
@@ -75,7 +78,10 @@ async def parse(response, timing):
             continue
         if not line.startswith("data:"):
             continue
-        obj = json.loads(line[5:])
+        raw_ev = line[5:].strip()
+        if not raw_ev or raw_ev == "[DONE]":
+            continue
+        obj = json.loads(raw_ev)
         if obj.get("type") == "delta":
             timing.delta(obj["text"])
             content.append(obj["text"])
