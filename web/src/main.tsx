@@ -482,7 +482,7 @@ function App() {
       {menu && <button className="shade" onClick={() => setMenu(false)} aria-label="收起导航" />}
       <aside>
         <a href="#overview" className="brand">
-          <img src="/ship.svg" alt="" />
+          <img src="/logo.png" alt="Theseus" />
           <b>Theseus</b>
         </a>
         <nav>

@@ -1,3 +1,7 @@
+<p>
+  <img src="docs/logo.png" alt="Theseus Logo" width="64" height="64" />
+</p>
+
 # Theseus
 
 Theseus 基于 [Harbor](https://github.com/harbor-framework/harbor) 的本地 Agent 与大模型评测工作台，完整打通 Harbor 全部 **51 个内置 Agent** 与 **41 种沙箱环境**。支持将 **Agent 评测**（单 Agent 能力加权、多 Agent 无打分横评）与 **模型评测**（跨来源基座直测、固定 Agent 换模型）清晰分离，提供 **39 项实测指标**、多维雷达图、质量与性价比散点图、极性感知热力图、对齐耗时时间轴，以及从线上 Badcase 回流、动态 LLM 用户模拟到本机 Git Benchmark 发布的完整闭环。
