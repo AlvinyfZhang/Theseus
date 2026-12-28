@@ -136,8 +136,8 @@ export function RadarCompare({
                   y1={cy}
                   x2={x}
                   y2={y}
-                  stroke={onAxis ? '#0e6b6b' : '#e8e5dd'}
-                  strokeWidth={onAxis ? '1.5' : '1'}
+                  stroke="#e8e5dd"
+                  strokeWidth="1"
                 />
                 <text
                   x={lx}
