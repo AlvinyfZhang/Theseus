@@ -1,34 +1,36 @@
 # Theseus
 
-Theseus v0.4 基于 [Harbor](https://github.com/harbor-framework/harbor) 的本地 Agent 评测工作台。可在同一组任务上比较模型、提示词和运行方案，分析回答质量、检索引用、首段延迟和成本。支持从业务反馈生成任务，通过评审后发布到本机版本库。
+Theseus 基于 [Harbor](https://github.com/harbor-framework/harbor) 的本地 Agent 与大模型评测工作台，完整打通 Harbor 全部 **51 个内置 Agent** 与 **41 种沙箱环境**。支持将 **Agent 评测**（单 Agent 能力加权、多 Agent 无打分横评）与 **模型评测**（跨来源基座直测、固定 Agent 换模型）清晰分离，提供 **39 项实测指标**、多维雷达图、质量与性价比散点图、极性感知热力图、对齐耗时时间轴，以及从线上 Badcase 回流、动态 LLM 用户模拟到本机 Git Benchmark 发布的完整闭环。
 
-![多 Agent 横评界面，展示两个 Codex 方案在相同检索题上的实测值](docs/compare.png)
+![多 Agent 横评界面，展示 7 大核心 KPI、交互式多维雷达图、质量与性价比散点图、消耗构成与逐次数据分布](docs/compare.png)
 
-截图来自两道内置合成资料题。两组使用同一个模型、两份指令，样本只用于演示计量流程。新安装默认包含 11 道任务，不附带他人的运行记录、模型授权、外部数据或专家结论。
+![评测总览界面，展示全新导航体系、顶部 Agent/模型切换条与实时 Harbor 版本状态](docs/dashboard.png)
+
+截图来自内置评测样本。新安装默认包含内置示例任务，不附带他人的运行记录、模型授权、外部数据或专家结论。
 
 ## 个人评测实验室
 
 [打开实验室](http://127.0.0.1:8765/#studio/judge) · [安装与操作手册](docs/lab.md)
 
-组合评分、脚本和大模型裁判可用于历史记录复评。支持失败自动修复、语义记忆、进程与浏览器状态恢复、Trace 重跑、原生 PPT、OCR、MLX 微调和基准核验。个人使用无需企业认证。对照记录与模型权重仅保存在本机。
+组合评分、容器脚本和大模型裁判可用于历史记录复评。支持失败自动修复、动态 LLM 用户模拟器、语义记忆、进程与浏览器状态恢复、Trace 失败分类与重跑、原生 PPT 溢出与视觉验收、OCR、MLX 微调和含 `nop` 负对照的基准核验。个人使用无需企业认证，对照记录与模型权重仅保存在本机。
 
-**每次启动或打开工作台会检查 Harbor 官方 GitHub 默认分支。** 即使版本号相同，只要提交改变就会安装并验证独立环境。新作业切换到最新可用提交。网络或兼容性异常时保留上一个工作环境，状态可在「模型与环境」查看。
+**每次启动、打开或刷新工作台都会自动后台检测 Harbor 官方 GitHub 默认分支。** 只要提交变更就会在独立虚拟环境中安装、执行多维兼容性冒烟测试并原子切换，同时自动清理历史冗余缓存与压缩包（`prune()` 仅保留当前与上一回滚版本）。网络或兼容性异常、中断重启时自动自愈并保留上一个工作环境，状态实时显示在侧栏底部及「模型与环境」。
 
 ## 选择评测方式
 
-[模型评测与并行实验指南](docs/models.md) 说明如何区分基座直测、固定 Agent 换模型和端到端 Agent 评测。实验支持任意多组目标。默认同时派发 3 组，可自行调整。
+[模型评测与并行实验指南](docs/models.md) 说明如何区分基座直测、固定 Agent 换模型和端到端 Agent 评测。顶部导航栏提供 **Agent 评测 / 模型评测 / 基准与回流 / 实验室** 一键切换。实验支持任意多组目标（批并发最高 200、单组任务并发 1–32、每题采样 1–50、单批最高 2,000 题）。
 
 | 想做的事 | 页面 | 输出 |
 | --- | --- | --- |
-| 分析单次评测 | 单 Agent 能力 | 34 项指标、计量范围、样本数和逐题明细。可选权重、目标值和方向 |
-| 横向比较模型和 Agent | 多 Agent 横评 | 选择已有运行或任意添加配置。按相同任务版本对齐，导出 HTML、CSV、JSON，不计算综合分或排名 |
-| 只测模型回答 | 基座直测 | 仅发送题面，支持本机 Ollama、Raw 无模板补全、ChatGPT 直连与兼容 API |
-| 在同一套 Agent 流程中替换模型 | 固定 Agent 换模型 | 模型并行跑相同快照，查看排队、首段延迟、输出分布、消耗构成和逐题热力图 |
-| 定位退化 | 逐题对比、失败回流 | 逐题奖励差、缺失项、手工标注与复测 |
-| 建设与维护题集 | Benchmark 中心、反馈与验收 | 数据来源、需求、评审分派、仲裁、Git 发布、回滚、固定版本周度回归 |
-| 构造专项评测 | 基准与专项接入、PPT 渲染验收 | Hub 导入、授权数据转换、隐藏 SQL 库、代码用例、多轮对话、截图与多模态复核 |
-| 还原执行过程 | 运行与沙箱 | 运行策略、Hook、记忆、Git 工作区、Skill、MCP、逐步检查点和分支续跑 |
-| 自动质检 | 流程与质检 | 正反对照、阈值门禁、失败收集、双人抽检、本地分类器训练 |
+| 分析单次 Agent 评测 | 单 Agent 能力 | **39 项指标**（含消除幸存者偏差的综合准确率、纯解码速度 `decode_tps` 与 `tpot`）、7 大核心 KPI、雷达图/散点图与逐题明细；可选权重与目标打分并始终保留原值 |
+| 横向比较多个 Agent | 多 Agent 横评 | 任意添加 N 组配置（支持 Harbor 原生 51 个 Agent 与 41 种环境），按相同任务版本对齐，展示雷达图、散点图、极性热力图与 39 项对比清单，导出 HTML/CSV/JSON，不强行打分或排名 |
+| 只测基座模型能力 | 基座直测 | 仅发送原始题面，绕开 Docker 锁并共享 HTTP 连接池，支持本机 Ollama（含 Raw 无模板）、ChatGPT 直连与兼容 API **跨来源同批混测**，全链路透传采样参数 |
+| 在同一套 Agent 流程中换模型 | 固定 Agent 换模型 | 锁定同一控制器、指令与运行方案并行对比任意多模型，支持对齐耗时时间轴、消耗构成、分布图与逐题热力图 |
+| 定位退化与 Badcase 回流 | 逐题对比、失败回流 | 逐题奖励差、Trace 失败分类学（超时/工具错误/连续重复/空回复）、手工标注与复测 |
+| 建设与维护题集 | Benchmark 中心、反馈与验收 | 最高 2,000 题单集管理、专家评审与仲裁、Git 发布与自动回滚保护、固定版本周度回归、保留 `<evidence>` 上下文与去污染开关的 SFT/DPO 导出 |
+| 构造专项评测 | 基准与专项接入、PPT 渲染验收 | 任意 Harbor Hub 数据集（含多步骤任务）、授权数据转换、SQL 浮点容差与防 OOM 隐藏库、资源隔离代码评测、PPT 换行溢出/浏览器渲染/多模态复核、Skyline 多轮任务 |
+| 还原执行过程 | 运行与沙箱 | 运行策略、安全转义 Hook、动态 LLM User Simulator、记忆、Git 工作区、Skill、MCP、逐步检查点和分支续跑 |
+| 自动质检 | 流程与质检 | 正反对照、阈值门禁、自动分块入库、双人抽检与 **Cohen's Kappa** 一致性、固定种子分层本地分类器训练 |
 
 详见 [操作手册与边界](docs/workflows.md)、[指标说明](docs/metrics.md) 和 [开源贡献指南](docs/contributing-to-harbor.md)。
 
@@ -58,6 +60,7 @@ cd Theseus
 
 | 执行方式 | 连接方式 | 何时使用 |
 | --- | --- | --- |
+| Harbor 原生 Agent | 动态接入上游 Harbor 全部 51 个内置 Agent 与 41 种沙箱环境（支持 `--harbor-agent` / `--harbor-env`） | 完整复现 `claude-code`、`codex`、`openhands`、`aider`、`terminus-2`、`gemini-cli`、`acp:*` 等官方 Agent 与云端/本地容器评测 |
 | Ollama 本机 | 读取本机 11434 端口的已安装模型列表 | 支持模型直测、固定 Agent 与多 Agent 实验 |
 | Codex 流式 | 官方 Codex App Server，使用当前 ChatGPT 登录，优先选择账号默认可用模型 | 首段可见文本计时、用量及模型信息 |
 | Codex CLI | 终端执行 `codex login` 选择 ChatGPT。每次通过官方 `codex exec` 发起独立请求 | 沿用本机 ChatGPT 登录。忽略用户配置并移除子进程的 API key 覆盖项 |
@@ -97,14 +100,14 @@ CLI 模式调用本机工具，凭据由 CLI 管理，Theseus 不复制其登录
 
 ## 接入任务
 
-「任务库 → 批量导入」支持 JSONL 或 JSON 数组，单批最多 100 题。编号唯一，标准答案使用字符串。示例见 [tasks.jsonl](examples/tasks.jsonl) 和 [导入答案样例](examples/predictions.json)。
+「任务库 → 批量导入」支持 JSONL 或 JSON 数组，单批最多 **2,000 题**。编号唯一，标准答案使用字符串。示例见 [tasks.jsonl](examples/tasks.jsonl) 和 [导入答案样例](examples/predictions.json)。
 
 ```json
 {"id":"math-add","title":"加法测试","category":"数学","prompt":"只输出 2 + 3 的和","expected":"5","rule":"number"}
 ```
 
-- `exact` 仅去除首尾空白，`number` 按有限十进制值相等判分，`json` 忽略对象键顺序并保留数组顺序。JSON 判分拒绝重复键和无效 JSON。另有 contains、keywords 和 set，支持版本化评分模板。
-- 已有 Harbor 单步任务可放入 `.theseus/native/<task-id>/`。目录名使用小写字母开头，可含数字和短横线。需有 `task.toml`、`instruction.md`、`tests/test.sh` 和可用的 Docker 环境，运行 Oracle 还需 `solution/solve.sh`。参见 [订单脚本任务](examples/harbor/order-rollup)。
+- `exact` 仅去除首尾空白，`number` 按有限十进制值相等判分（支持规范千分位如 `1,795`），`json` 忽略对象键顺序并保留数组顺序（支持自动剥离纯 Markdown 代码围栏，拒绝重复键和无效数值）。另有 contains、keywords 和 set，支持版本化评分模板。
+- 已有 Harbor 单步及多步骤任务可放入 `.theseus/native/<task-id>/`。目录名使用小写字母开头，可含数字和短横线。需有 `task.toml`、`instruction.md`、`tests/test.sh`（或多步 `steps`）和可用的容器环境，运行 Oracle 还需 `solution/solve.sh`。参见 [订单脚本任务](examples/harbor/order-rollup)。
 - 命令行导入用 `./theseusctl import path/to/tasks.jsonl`。自定义任务、快照和原始结果保存在 `.theseus/`，可通过 `THESEUS_HOME` 分离工作区。每次运行的 `dataset/` 可用原生 Harbor 重跑，`jobs/` 可用 `harbor view` 查看。
 
 **只执行可信任务。** 原生任务能提供 Compose 文件、脚本和容器配置，运行前需人工检查外部挂载、网络和资源。内置任务关闭容器网络。宿主机 CLI 和模型连接仍需联网。不要将本机服务暴露到公网。
