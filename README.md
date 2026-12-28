@@ -1,10 +1,18 @@
 # Theseus
 
-Theseus v0.3 基于 [Harbor](https://github.com/harbor-framework/harbor) 的本地 Agent 评测工作台。可在同一组任务上比较模型、提示词和运行方案，分析回答质量、检索引用、首段延迟和成本。支持从业务反馈生成任务，通过评审后发布到本机版本库。
+Theseus v0.4 基于 [Harbor](https://github.com/harbor-framework/harbor) 的本地 Agent 评测工作台。可在同一组任务上比较模型、提示词和运行方案，分析回答质量、检索引用、首段延迟和成本。支持从业务反馈生成任务，通过评审后发布到本机版本库。
 
 ![多 Agent 横评界面，展示两个 Codex 方案在相同检索题上的实测值](docs/compare.png)
 
 截图来自两道内置合成资料题。两组使用同一个模型、两份指令，样本只用于演示计量流程。新安装默认包含 11 道任务，不附带他人的运行记录、模型授权、外部数据或专家结论。
+
+## 个人评测实验室
+
+[打开实验室](http://127.0.0.1:8765/#studio/judge) · [安装与操作手册](docs/lab.md)
+
+组合评分、脚本和大模型裁判可用于历史记录复评。支持失败自动修复、语义记忆、进程与浏览器状态恢复、Trace 重跑、原生 PPT、OCR、MLX 微调和基准核验。个人使用无需企业认证。对照记录与模型权重仅保存在本机。
+
+**每次启动或打开工作台会检查 Harbor 官方 GitHub 默认分支。** 即使版本号相同，只要提交改变就会安装并验证独立环境。新作业切换到最新可用提交。网络或兼容性异常时保留上一个工作环境，状态可在「模型与环境」查看。
 
 ## 选择评测方式
 
@@ -68,6 +76,7 @@ CLI 模式调用本机工具，凭据由 CLI 管理，Theseus 不复制其登录
 ## 命令行
 
 ```bash
+./theseusctl update
 ./theseusctl doctor
 ./theseusctl prepare
 ./theseusctl tasks
