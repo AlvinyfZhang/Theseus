@@ -123,6 +123,7 @@ export type Start = {
 export const providers: Record<string, string> = {
   ollama: 'Ollama 本机',
   service: '外部 Agent 服务',
+  mlx: '本地 MLX 微调',
   classifier: '本地分类器',
   'codex-stream': 'Codex 流式',
   compatible: '兼容 API',

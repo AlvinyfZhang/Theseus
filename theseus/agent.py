@@ -182,7 +182,7 @@ class WorkbenchAgent(BaseAgent):
         return "theseus-" + os.getenv("THESEUS_PROVIDER", "codex")
 
     def version(self):
-        return "0.3.0"
+        return "0.4.0"
 
     async def setup(self, environment):
         pass
@@ -258,6 +258,15 @@ class WorkbenchAgent(BaseAgent):
                 reply, usage = await codex_stream(
                     prompt, model, timing, configured=provider == "switch-codex"
                 )
+            elif provider == "mlx":
+                from .training import Prompt, generation
+
+                output = await asyncio.to_thread(
+                    generation, model, Prompt(prompt=prompt, limit=512)
+                )
+                reply = output["answer"]
+                usage = (output["input"], output["output"], 0)
+                timing.model = model
             elif provider == "classifier":
                 from .quality import classify, model_data
 

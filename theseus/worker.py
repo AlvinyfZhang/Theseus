@@ -10,6 +10,7 @@ import time
 from importlib.metadata import version
 from pathlib import Path
 
+from . import upstream
 from .engine import locate, trials
 from .lab_runtime import apply_runtime, prepare_runtime, queue_path
 from .runtime import image_id
@@ -96,6 +97,9 @@ def work(job, batched=False):
             change(
                 "running",
                 harbor=version("harbor"),
+                harbor_revision=upstream.status()["active"].get("sha")
+                if Path(sys.executable) == upstream.selected()
+                else None,
                 image=image_id(env)
                 if spec.get("runtime_info", {}).get("backend", "docker") == "docker"
                 else "",

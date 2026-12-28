@@ -73,13 +73,15 @@ def image_id(env):
 
 
 def health():
+    from . import upstream
+
     env = environment()
     status = output(["codex", "login", "status"])
     return dict(
         docker=docker_info(env),
         compose=output(["docker", "compose", "version"], env),
         image=image_id(env),
-        harbor=version("harbor"),
+        harbor=upstream.status()["active"].get("version") or version("harbor"),
         codex=output(["codex", "--version"]),
         chatgpt="using ChatGPT" in status,
         claude=output(["claude", "--version"]),

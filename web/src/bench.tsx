@@ -291,7 +291,7 @@ function Editor({
       request: '',
       source: '',
       revision: '',
-      owner: '',
+      owner: '本机用户',
       criteria: '',
       reviewers: [],
       tasks: [],
@@ -844,7 +844,7 @@ function Annotate({
   busy: boolean
 }) {
   const [s, set] = useState<Signal>(row?.item || blankSignal),
-    [reviewers, setReviewers] = useState(s.reviewers.join('，'))
+    [reviewers, setReviewers] = useState(s.reviewers.join('，') || '本机用户')
   const [trace, setTrace] = useState(
     typeof s.trace === 'string' ? s.trace : JSON.stringify(s.trace, null, 2),
   )
@@ -933,7 +933,7 @@ function Annotate({
             />
           </label>
           <label>
-            专家名单（以逗号分隔）
+            评审人（默认自己，可选多人）
             <input
               value={reviewers}
               onChange={(e) => setReviewers(e.target.value)}
@@ -1080,6 +1080,9 @@ function FeedbackDetail({
             </Button>
           )}
         </div>
+        <a className="text-link" href={'#studio/trace?id=' + r.id}>
+          从 Trace 重建并实际重跑 Agent <ArrowUpRight />
+        </a>
         <b>用户输入</b>
         <pre>{s.prompt}</pre>
         <div className="split">
@@ -1128,7 +1131,7 @@ function FeedbackDetail({
       </section>
       <section className="card padded stack">
         {r.status === 'draft' ? (
-          <div className="note">补充用户预期、验收标准和专家名单后即可进行评审。</div>
+          <div className="note">在「编辑与分派」中补充用户预期和验收标准即可自审，无需组织账号。</div>
         ) : (
           <ReviewPanel
             row={r}

@@ -8,6 +8,7 @@ from collections import deque
 
 from . import tasks
 from .tasks import ROOT, read, save
+from .upstream import selected
 
 
 def run(key):
@@ -31,7 +32,7 @@ def run(key):
             try:
                 with (folder / "console.log").open("ab") as log:
                     p = subprocess.Popen(
-                        [sys.executable, "-m", "theseus.worker", job, "--batch"],
+                        [str(selected()), "-m", "theseus.worker", job, "--batch"],
                         cwd=ROOT,
                         stdin=subprocess.DEVNULL,
                         stdout=log,
@@ -56,7 +57,7 @@ def launch(key, ids, concurrency):
     save(HOME / "groups" / (key + ".json"), dict(ids=ids, concurrency=concurrency))
     with (HOME / "groups" / (key + ".log")).open("ab") as log:
         p = subprocess.Popen(
-            [sys.executable, "-m", "theseus.dispatch", key],
+            [str(selected()), "-m", "theseus.dispatch", key],
             cwd=ROOT,
             stdout=log,
             stderr=subprocess.STDOUT,

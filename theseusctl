@@ -9,4 +9,13 @@ fi
 if [[ "${1:-}" == serve && ( ! -f web/dist/index.html || -n "$(find web/src web/package-lock.json web/index.html -newer web/dist/index.html -print -quit 2>/dev/null)" ) ]]; then
   (cd web && npm ci --no-audit --no-fund && npm run build)
 fi
-exec .venv/bin/python -m theseus "$@"
+flags=()
+if [[ "${1:-}" == serve || "${1:-}" == update || "${1:-}" == run || "${1:-}" == matrix ]]; then
+  flags+=(--check)
+fi
+python_bin="$(.venv/bin/python -m theseus.upstream "${flags[@]-}")"
+if [[ "${1:-}" == update ]]; then
+  cat .theseus/upstream/status.json
+  exit 0
+fi
+exec "$python_bin" -m theseus "$@"

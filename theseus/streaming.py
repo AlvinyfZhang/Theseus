@@ -150,7 +150,7 @@ async def codex_stream(prompt, model, timing, configured=False):
             async with asyncio.timeout(165):
                 await call(
                     "initialize",
-                    dict(clientInfo=dict(name="theseus", title="Theseus", version="0.3.0")),
+                    dict(clientInfo=dict(name="theseus", title="Theseus", version="0.4.0")),
                     1,
                 )
                 await send("initialized", {})

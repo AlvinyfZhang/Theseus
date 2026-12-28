@@ -84,7 +84,10 @@ def reset_memory(profile_id: str):
     p = profiles().get(profile_id)
     if not p:
         raise ValueError("找不到运行方案")
-    save(memfile(p), [])
+    from .extension import memory_lock, persist
+
+    with memory_lock(p) as f:
+        persist(f, [])
     return {"ok": True}
 
 

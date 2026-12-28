@@ -13,7 +13,22 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import analysis_api, bench, engine, importers, lab, plan, quality, runtime
+from . import (
+    analysis_api,
+    bench,
+    engine,
+    extension,
+    importers,
+    lab,
+    plan,
+    quality,
+    restore,
+    runtime,
+    studio,
+    training,
+    upstream,
+    verification,
+)
 from .tasks import ROOT, Case, catalog, digest, import_cases, read, save
 
 app = FastAPI(
@@ -62,6 +77,16 @@ def bad(request, exc):
 @app.exception_handler(httpx.HTTPError)
 def network(request, exc):
     return JSONResponse({"detail": "连接供应商失败，请检查网络或稍后重试"}, status_code=502)
+
+
+@app.get("/api/upstream")
+def upstream_info():
+    return upstream.status()
+
+
+@app.post("/api/upstream/check")
+def upstream_update():
+    return upstream.check()
 
 
 @app.get("/api/status")
@@ -289,6 +314,9 @@ def export(job: str, kind: Literal["json", "csv", "jsonl"]):
 
 app.include_router(analysis_api.router)
 app.include_router(bench.router)
+for module in (studio, restore, extension, training):
+    app.include_router(module.router)
+app.include_router(verification.router)
 app.include_router(lab.router)
 app.include_router(quality.router)
 app.include_router(importers.router)

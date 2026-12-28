@@ -37,6 +37,12 @@ type Profile = {
   checkpoint: boolean
   pause_at: number
   recall: boolean
+  semantic: boolean
+  auto_memory: boolean
+  ttl_days: number
+  recall_k: number
+  max_notes: number
+  min_relevance: number
   notes: string
   simulator: { mode: string; persona: string; turns: string[] }
   hooks: Hook[]
@@ -344,8 +350,44 @@ function Editor({
                 checked={p.recall}
                 onChange={(e) => field('recall', e.target.checked)}
               />
-              记忆 Hook 跨运行保留最近 12 条，可能影响可比性
+              启用跨运行记忆，可能影响实验可比性
             </label>
+            {p.recall && (
+              <>
+                <label className="inline">
+                  <input
+                    type="checkbox"
+                    checked={!!p.semantic}
+                    onChange={(e) => field('semantic', e.target.checked)}
+                  />
+                  用本地语义向量召回
+                </label>
+                <label className="inline">
+                  <input
+                    type="checkbox"
+                    checked={!!p.auto_memory}
+                    onChange={(e) => field('auto_memory', e.target.checked)}
+                  />
+                  自动保存对话任务与工具摘要（不记录参考答案）
+                </label>
+                <div className="split">
+                  {(['ttl_days', 'max_notes', 'recall_k', 'min_relevance'] as const).map((k, i) => (
+                    <label key={k}>
+                      {['有效天数', '最大记录数', '召回条数', '相似度下限'][i]}
+                      <input
+                        type="number"
+                        step="any"
+                        value={p[k]}
+                        onChange={(e) => field(k, +e.target.value)}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <a className="text-link" href="#studio/memory">
+                  查询记忆与手动维护
+                </a>
+              </>
+            )}
             {!!mem.length && (
               <>
                 <pre>{mem.join('\n')}</pre>

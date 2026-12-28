@@ -1,0 +1,66 @@
+.studioNav {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px;
+  background: white;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+.studioNav a {
+  padding: 9px 12px;
+  font-size: 13px;
+  border-radius: 7px;
+  font-weight: 530;
+  color: #58657b;
+}
+.studioNav a.chosen,
+.studioNav a:hover {
+  background: #eceefe;
+  color: var(--purple);
+}
+.studio .card {
+  align-self: start;
+  max-width: 100%;
+  width: 100%;
+}
+.studio .picker {
+  max-width: 100%;
+  min-width: 0;
+}
+.studio .stack {
+  min-width: 0;
+}
+.studio p {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.studioRule {
+  border: 1px solid var(--line);
+  background: #f7f9fd;
+  padding: 14px;
+  border-radius: 10px;
+}
+.studio .studioRule.stack {
+  gap: 10px;
+}
+.studio video {
+  width: 100%;
+  max-height: 500px;
+}
+.studio .lossPlot {
+  width: 100%;
+  height: auto;
+  background: #fafbff;
+  border-radius: 10px;
+  padding: 12px;
+}
+.lossPlot text {
+  font-size: 10px;
+  fill: #6c7791;
+}
+@media (max-width: 690px) {
+  .studio .split {
+    grid-template-columns: 1fr;
+  }
+}

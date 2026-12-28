@@ -81,10 +81,10 @@ export function QualityPage({ runs, start }: { runs: Run[]; start: (s: Start) =>
     ['success', 'min', 100],
   ])
   const [category, setCategory] = useState(''),
-    [reviewers, assign] = useState(''),
+    [reviewers, assign] = useState('本机用户'),
     [batch, setBatch] = useState('反馈抽检'),
     [number, setNumber] = useState(10),
-    [overlap, setOverlap] = useState(20),
+    [overlap, setOverlap] = useState(0),
     [recheck, selectRecheck] = useState('no')
   const [model, rename] = useState('文本分类基线'),
     [minimum, quality] = useState(4),

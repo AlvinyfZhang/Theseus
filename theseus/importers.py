@@ -5,9 +5,11 @@ import base64
 import hashlib
 import io
 import math
+import os
 import re
 import shutil
 import stat
+import sys
 import threading
 import time
 import tomllib
@@ -282,6 +284,32 @@ def stage_files(spec, folder, source, identity):
 
 @router.post("/stage")
 async def stage(spec: Stage):
+    from .upstream import selected
+
+    if selected() != __import__("pathlib").Path(sys.executable):
+        proc = await asyncio.create_subprocess_exec(
+            str(selected()),
+            "-m",
+            "theseus.importers",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            cwd=tasks.ROOT,
+            env=dict(os.environ, THESEUS_HOME=str(tasks.HOME), HARBOR_TELEMETRY="0"),
+        )
+        msg, _ = await proc.communicate(spec.model_dump_json().encode())
+        if proc.returncode:
+            raise ValueError("新版 Harbor 导入失败，请核对任务格式及网络")
+        import json
+
+        info = json.loads(msg.decode().splitlines()[-1])
+        if "error" in info:
+            raise ValueError(info["error"])
+        return tasks.read(directory(info["uid"]) / "manifest.json")
+    return await _stage(spec)
+
+
+async def _stage(spec: Stage):
     if not spec.name.strip() or spec.profile not in (HUB | NAMES):
         raise ValueError("请提供有效名称和来源")
     uid = uuid.uuid4().hex[:12]
@@ -423,3 +451,13 @@ def parity(uid: str, ref: Reference):
         manifest["parity"] = result
         tasks.save(folder / "manifest.json", manifest)
     return result
+
+
+if __name__ == "__main__":
+    import json
+
+    try:
+        result = asyncio.run(_stage(Stage.model_validate_json(sys.stdin.buffer.read())))
+        print(json.dumps({"uid": result["uid"]}))
+    except ValueError as exc:
+        print(json.dumps({"error": str(exc)[:400]}))

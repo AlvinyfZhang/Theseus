@@ -394,6 +394,7 @@ export function RunPage({
           </Button>
         ) : (
           <>
+            <Button onClick={() => goto('studio/judge?job=' + r.id)}>组合复评</Button>
             <Button onClick={() => goto(route + '/' + r.id)}>能力指标</Button>
             <Button onClick={() => goto('compare/' + r.id)}>
               <GitCompareArrows />

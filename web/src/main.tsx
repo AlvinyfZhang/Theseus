@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import {
   ArrowUpRight,
   ChartNoAxesColumn,
+  Microscope,
   ClipboardCheck,
   Cpu,
   GitBranch,
@@ -39,6 +40,9 @@ import { BenchPage } from './bench'
 import { LabPage } from './lab'
 import { ImportersPage } from './importers'
 import './styles.css'
+import { Studio } from './studio'
+import './studio.css'
+import { HarborUpdate } from './upstream'
 
 const links = [
   { page: 'overview', label: '评测总览', Icon: LayoutDashboard },
@@ -54,6 +58,7 @@ const links = [
   { page: 'slides', label: 'PPT 渲染验收', Icon: ScanLine },
   { page: 'failures', label: '失败回流', Icon: FileWarning },
   { page: 'feedback', label: '反馈与验收', Icon: ListChecks },
+  { page: 'studio', label: '评测实验室', Icon: Microscope },
   { page: 'quality', label: '流程与质检', Icon: ClipboardCheck },
   { page: 'lab', label: '运行与沙箱', Icon: MonitorCog },
   { page: 'settings', label: '模型与环境', Icon: Settings2 },
@@ -247,6 +252,7 @@ function Settings({
             <small className="mono">{val || '未就绪'}</small>
           </div>
         ))}
+        <HarborUpdate />
         <div className="padded">
           <small>
             运行时自动检查 Docker 和 Python 镜像。
@@ -376,6 +382,9 @@ function App() {
       .catch((e) => setError(message(e)))
   }, [])
   useEffect(() => {
+    api('upstream/check', {})
+      .then(check)
+      .catch(() => {})
     const change = () => {
       setHash(location.hash)
       setMenu(false)
@@ -553,6 +562,8 @@ function App() {
             <BenchPage key={hash} {...common} />
           ) : page === 'importers' || page === 'slides' ? (
             <ImportersPage key={page} {...common} />
+          ) : page === 'studio' ? (
+            <Studio {...common} />
           ) : page === 'quality' ? (
             <QualityPage runs={runs} start={setPreset} />
           ) : page === 'lab' ? (

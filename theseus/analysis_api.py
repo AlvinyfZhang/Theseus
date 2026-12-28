@@ -33,6 +33,7 @@ class AgentSpec(Contract):
         "chatgpt",
         "compatible",
         "classifier",
+        "mlx",
         "service",
         "ollama",
     ]

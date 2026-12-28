@@ -175,6 +175,9 @@ function SlideAudit({ runs, sample }: { runs: Run[]; sample: unknown }) {
   return (
     <>
       <PageTitle title="PPT 渲染验收" sub="使用本机 Chrome 离线渲染指定页面，检查可见内容和布局。">
+        <a href="#studio/ppt" className="btn">
+          打开原生渲染与动画
+        </a>
         <Picker
           label="验收历史"
           options={{
@@ -307,7 +310,10 @@ function SlideAudit({ runs, sample }: { runs: Run[]; sample: unknown }) {
               <div className="issues">
                 {[
                   ['必需内容', !result.keywords.length ? '未配置' : result.missing.join('、')],
-                  ['标题层级', result.hierarchy ? '' : '未识别清晰层级'],
+                  [
+                    '标题层级',
+                    result.kind === 'native' ? '请视觉复核' : result.hierarchy ? '' : '未识别清晰层级',
+                  ],
                   ['文本溢出', result.overflow.join(', ')],
                   ['重叠', result.overlaps.map((a) => a.join(' 与 ')).join('、')],
                   ['越界', result.outside.join(', ')],
@@ -316,7 +322,9 @@ function SlideAudit({ runs, sample }: { runs: Run[]; sample: unknown }) {
                 ].map(([k, v]) => (
                   <div key={k}>
                     <small>{k}</small>
-                    <span className={v ? 'negative' : 'positive'}>{v || '通过'}</span>
+                    <span className={v ? 'negative' : 'positive'}>
+                      {v || (result.kind === 'native' && k !== '必需内容' ? '未测' : '通过')}
+                    </span>
                   </div>
                 ))}
               </div>

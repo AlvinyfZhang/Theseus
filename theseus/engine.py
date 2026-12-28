@@ -5,7 +5,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import time
 import uuid
 from datetime import datetime
@@ -18,6 +17,7 @@ from . import direct, plan
 from .measurement import Observation, Price
 from .runtime import output
 from .tasks import HOME, ID, ROOT, catalog, digest, freeze, read, save
+from .upstream import selected
 
 RUNS = HOME / "runs"
 ACTIVE = ("queued", "running", "preparing", "stopping")
@@ -32,6 +32,7 @@ PROVIDERS = (
     "codex-stream",
     "compatible",
     "classifier",
+    "mlx",
     "service",
     "ollama",
 )
@@ -60,6 +61,7 @@ class Request(BaseModel):
         "codex-stream",
         "compatible",
         "classifier",
+        "mlx",
         "service",
         "ollama",
     ] = "oracle"
@@ -68,6 +70,7 @@ class Request(BaseModel):
     model: str = Field(default="", pattern=r"^([a-zA-Z0-9][a-zA-Z0-9.:_/@+-]{0,99})?$")
     answers: dict[str, Annotated[str, Field(max_length=32000)]] = Field(default_factory=dict)
     runtime: str = Field(default="", pattern=r"^([a-z][a-z0-9-]{0,47})?$")
+    browser_id: str = Field(default="", pattern=r"^([0-9a-f]{12})?$")
     branch: str = Field(default="", pattern=r"^([0-9a-f]{32})?$")
     mode: Literal["agent", "direct", "fixed"] = "agent"
     raw: bool = False
@@ -107,6 +110,11 @@ def validate(spec):
         endpoint(spec.model)
         if spec.runtime:
             raise ValueError("外部 Agent 使用自己的工具与运行环境，请选默认方案")
+    if spec.provider == "mlx":
+        from .training import get_job
+
+        if read(get_job(spec.model) / "status.json")["status"] != "passed":
+            raise ValueError("模型未通过准入验证")
     if spec.provider == "classifier":
         from .quality import model_data
 
@@ -162,7 +170,11 @@ def enqueue(spec, *, candidates=None, defer=False):
                     raise ValueError("原评测快照已变化，请重新选择任务")
                 cases.append(item)
             else:
-                cases.append(freeze(item, dest))
+                current = freeze(item, dest)
+                if item.get("turns"):
+                    save(dest / "theseus-simulator.json", dict(mode="chat", turns=item["turns"]))
+                    current["version"] = digest(dest)
+                cases.append(current)
             if spec.provider == "service" and (dest / "theseus-simulator.json").exists():
                 raise ValueError("此服务适配器按完整请求收集结果，请用单请求任务")
             if spec.provider == "oracle" and not (dest / "solution/solve.sh").is_file():
@@ -198,7 +210,7 @@ def start_prepared(job):
         return launch(batch["group"], batch["ids"], batch["concurrency"])
     with (folder / "console.log").open("ab") as log:
         p = subprocess.Popen(
-            [sys.executable, "-m", "theseus.worker", job],
+            [str(selected()), "-m", "theseus.worker", job],
             cwd=ROOT,
             stdin=subprocess.DEVNULL,
             stdout=log,
